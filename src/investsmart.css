@@ -2189,3 +2189,86 @@ header.top {
 .explore-ranking .bar-row.selected-row {
   background: #f6efff;
 }
+.explore-all-btn {
+  width: 100%;
+  margin-top: 14px;
+  justify-content: center;
+}
+.explore-states-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.explore-state-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid #eeeaf4;
+  border-radius: 11px;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.explore-state-card:hover {
+  border-color: #b995f3;
+  background: #fcf9ff;
+}
+.explore-state-card:focus-visible {
+  outline: 2px solid #9966ff;
+  outline-offset: 2px;
+}
+.explore-state-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.explore-state-head strong {
+  font-size: 12px;
+}
+.explore-state-head small {
+  font-size: 9px;
+  font-weight: 800;
+  color: #6a3dab;
+  background: #f0e8fa;
+  border-radius: 10px;
+  padding: 2px 6px;
+}
+.explore-state-card ol {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+}
+.explore-state-card li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.explore-state-card li {
+  color: #3d3346;
+}
+.explore-state-card li em {
+  float: right;
+  font-style: normal;
+  font-weight: 700;
+  color: #8d8296;
+  font-size: 10px;
+}
+.explore-state-rising {
+  font-size: 10px;
+  color: #8d6a12;
+  background: #fff6da;
+  border-radius: 8px;
+  padding: 4px 7px;
+  line-height: 1.35;
+}
+.explore-state-empty {
+  font-size: 11px;
+  color: #81788a;
+}

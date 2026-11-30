@@ -48,6 +48,9 @@ export interface ExploreComparison {
 
 export interface ExploreFeed {
   generatedAt: string;
+  /** Coleta em lotes: consulta mais antiga e mais recente entre as UFs publicadas. */
+  collectedFrom: string | null;
+  collectedTo: string | null;
   period: string;
   status: "ok" | "parcial";
   responded: number;
@@ -173,6 +176,8 @@ export function parseExploreFeed(payload: unknown, status: unknown): ExploreFeed
   const national = isObj(payload["nacional"]) ? payload["nacional"] : {};
   return {
     generatedAt,
+    collectedFrom: isObj(payload["coleta"]) ? date(payload["coleta"]["coletaMaisAntiga"]) : null,
+    collectedTo: isObj(payload["coleta"]) ? date(payload["coleta"]["coletaMaisRecente"]) : null,
     period: typeof payload["periodo"] === "string" ? payload["periodo"] : "",
     status: payload["status"] as "ok" | "parcial",
     responded: states.filter((x) => x.status !== "falha_consulta").length,
@@ -188,10 +193,102 @@ export const periodLabel = (period: string) =>
     period
   ] ?? period;
 
+/** Data real da coleta mais recente (no modo em lotes, a junção pode ser posterior). */
+export const lastCollectedAt = (feed: ExploreFeed) => feed.collectedTo ?? feed.generatedAt;
+
 export const isExploreStale = (feed: ExploreFeed, now = Date.now()) => {
-  const age = (now - Date.parse(feed.generatedAt)) / 3600000;
+  const age = (now - Date.parse(lastCollectedAt(feed))) / 3600000;
   return !Number.isFinite(age) || age > EXPLORE_STALE_HOURS;
 };
+
+export interface AggregatedTop {
+  term: string;
+  key: string;
+  /** UFs em que o termo aparece entre os mais buscados. */
+  ufs: string[];
+  /** Média do índice 0–100 nas UFs em que aparece. */
+  avgIndex: number | null;
+  core: boolean;
+}
+
+export interface AggregatedRising {
+  term: string;
+  key: string;
+  ufs: string[];
+  breakoutUFs: number;
+  maxGrowthPct: number | null;
+  core: boolean;
+}
+
+const usable = (states: ExploreState[]) => states.filter((s) => s.status !== "falha_consulta");
+
+/** Visão de todos os estados: termos ordenados pela presença entre UFs e, depois, pelo índice médio. */
+export function aggregateTop(states: ExploreState[], onlyCore = false): AggregatedTop[] {
+  const map = new Map<
+    string,
+    { term: string; ufs: string[]; sum: number; n: number; core: boolean }
+  >();
+  for (const s of usable(states)) {
+    for (const t of s.top) {
+      if (onlyCore && !t.core) continue;
+      const a = map.get(t.key) ?? { term: t.term, ufs: [], sum: 0, n: 0, core: t.core };
+      a.ufs.push(s.uf);
+      if (t.index != null) {
+        a.sum += t.index;
+        a.n++;
+      }
+      map.set(t.key, a);
+    }
+  }
+  return [...map.entries()]
+    .map(([key, a]) => ({
+      term: a.term,
+      key,
+      ufs: a.ufs.sort(),
+      avgIndex: a.n ? Math.round(a.sum / a.n) : null,
+      core: a.core,
+    }))
+    .sort(
+      (x, y) =>
+        y.ufs.length - x.ufs.length ||
+        (y.avgIndex ?? -1) - (x.avgIndex ?? -1) ||
+        x.term.localeCompare(y.term, "pt-BR"),
+    );
+}
+
+/** Termos em alta ordenados por quantas UFs os trazem, com aumentos repentinos como desempate. */
+export function aggregateRising(states: ExploreState[], onlyCore = false): AggregatedRising[] {
+  const map = new Map<
+    string,
+    { term: string; ufs: string[]; breakout: number; max: number | null; core: boolean }
+  >();
+  for (const s of usable(states)) {
+    for (const t of s.rising) {
+      if (onlyCore && !t.core) continue;
+      const a = map.get(t.key) ?? { term: t.term, ufs: [], breakout: 0, max: null, core: t.core };
+      a.ufs.push(s.uf);
+      if (t.breakout) a.breakout++;
+      if (t.growthPct != null) a.max = Math.max(a.max ?? 0, t.growthPct);
+      map.set(t.key, a);
+    }
+  }
+  return [...map.entries()]
+    .map(([key, a]) => ({
+      term: a.term,
+      key,
+      ufs: a.ufs.sort(),
+      breakoutUFs: a.breakout,
+      maxGrowthPct: a.max,
+      core: a.core,
+    }))
+    .sort(
+      (x, y) =>
+        y.ufs.length - x.ufs.length ||
+        y.breakoutUFs - x.breakoutUFs ||
+        (y.maxGrowthPct ?? -1) - (x.maxGrowthPct ?? -1) ||
+        x.term.localeCompare(y.term, "pt-BR"),
+    );
+}
 
 export const fmtGrowth = (t: ExploreRisingTerm) =>
   t.breakout

@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BrazilMap, type MapCell } from "./BrazilMap";
 import { UFS, UF_NAMES } from "@/lib/intelligence";
 import {
   EXPLORE_POLL_MS,
+  aggregateRising,
+  aggregateTop,
   fetchExploreFeed,
   fmtGrowth,
   isExploreStale,
+  lastCollectedAt,
   periodLabel,
   rankComparison,
   type ExploreFeed,
@@ -14,6 +17,8 @@ import { fmtDateTime } from "@/lib/trends-feed";
 
 /** Índice a partir do qual a UF é destacada no mapa para o termo selecionado. */
 const HIGH_INDEX = 75;
+/** Valor do seletor para a visão de todos os estados. */
+const ALL = "";
 
 export function ExploreTrendsPage({
   focusUF,
@@ -29,6 +34,8 @@ export function ExploreTrendsPage({
   const [error, setError] = useState<string | null>(null);
   const [onlyCore, setOnlyCore] = useState(false);
   const [termKey, setTermKey] = useState("");
+  // "" = todos os estados. Clicar de novo no estado selecionado volta para essa visão.
+  const [selectedUF, setSelectedUF] = useState(focusUF);
 
   useEffect(() => {
     let active = true;
@@ -55,7 +62,21 @@ export function ExploreTrendsPage({
     };
   }, [refreshVersion]);
 
-  const state = feed?.states.find((s) => s.uf === focusUF);
+  const toggleUF = (uf: string) => {
+    if (uf === selectedUF) {
+      setSelectedUF(ALL);
+      return;
+    }
+    setSelectedUF(uf);
+    setFocusUF(uf);
+  };
+  const chooseUF = (uf: string) => {
+    setSelectedUF(uf);
+    if (uf) setFocusUF(uf);
+  };
+
+  const allStates = selectedUF === ALL;
+  const state = feed?.states.find((s) => s.uf === selectedUF);
   const top = useMemo(
     () => (state?.top ?? []).filter((t) => !onlyCore || t.core),
     [state, onlyCore],
@@ -63,6 +84,11 @@ export function ExploreTrendsPage({
   const rising = useMemo(
     () => (state?.rising ?? []).filter((t) => !onlyCore || t.core),
     [state, onlyCore],
+  );
+  const aggTop = useMemo(() => (feed ? aggregateTop(feed.states, onlyCore) : []), [feed, onlyCore]);
+  const aggRising = useMemo(
+    () => (feed ? aggregateRising(feed.states, onlyCore) : []),
+    [feed, onlyCore],
   );
   const comparison =
     feed?.comparisons.find((c) => c.key === termKey) ?? feed?.comparisons[0] ?? null;
@@ -84,10 +110,6 @@ export function ExploreTrendsPage({
         })),
     [ranked, comparison],
   );
-  const distinctTerms = useMemo(
-    () => new Set((feed?.states ?? []).flatMap((s) => s.top.map((t) => t.key))).size,
-    [feed],
-  );
 
   if (!feed) {
     return (
@@ -108,8 +130,36 @@ export function ExploreTrendsPage({
   }
 
   const stale = isExploreStale(feed);
-  const breakouts = (state?.rising ?? []).filter((t) => t.breakout).length;
+  const usableStates = feed.states.filter((s) => s.status !== "falha_consulta");
+  const breakouts = allStates
+    ? usableStates.reduce((sum, s) => sum + s.rising.filter((t) => t.breakout).length, 0)
+    : (state?.rising ?? []).filter((t) => t.breakout).length;
   const maxTop = Math.max(1, ...top.map((t) => t.index ?? 0));
+  const collectedRange =
+    feed.collectedFrom && feed.collectedTo && feed.collectedFrom !== feed.collectedTo
+      ? ` · UFs coletadas entre ${fmtDateTime(feed.collectedFrom)} e ${fmtDateTime(feed.collectedTo)}`
+      : "";
+
+  const termButton = (key: string, label: ReactNode, extra: string, width: number, num: string) => (
+    <button
+      type="button"
+      key={key}
+      className={"explore-bar" + (comparableKeys.has(key) ? " comparable" : "")}
+      disabled={!comparableKeys.has(key)}
+      title={
+        comparableKeys.has(key)
+          ? "Ver este termo no mapa entre estados"
+          : "Termo sem comparação entre estados nesta coleta"
+      }
+      onClick={() => setTermKey(key)}
+    >
+      <span className="explore-bar-name">{label}</span>
+      <span className="bar-track" title={extra}>
+        <span className="bar-fill" style={{ width: `${width}%` }} />
+      </span>
+      <span className="bar-num">{num}</span>
+    </button>
+  );
 
   return (
     <>
@@ -117,7 +167,8 @@ export function ExploreTrendsPage({
         <span>
           <strong>TERMOS MAIS BUSCADOS EM FINANÇAS, POR ESTADO</strong>
           {" · "}Google Trends Explore · categoria Finanças · {periodLabel(feed.period)}
-          {" · "}Última coleta: {fmtDateTime(feed.generatedAt)}
+          {" · "}Última coleta: {fmtDateTime(lastCollectedAt(feed))}
+          {collectedRange}
           {error && <> · Última leitura falhou; exibindo a coleta anterior</>}
         </span>
         <span className="flag">{stale ? "COLETA ATRASADA" : `${feed.responded}/27 UFs`}</span>
@@ -127,7 +178,8 @@ export function ExploreTrendsPage({
           <strong>Como ler:</strong> os termos vêm da própria categoria Finanças do Google em cada
           UF, sem lista prévia. <em>Mais buscados</em> usa índice 0–100 dentro da UF (100 = termo
           mais buscado). <em>Em alta</em> mostra o crescimento frente ao período anterior. Nenhum
-          número é volume absoluto de buscas.
+          número é volume absoluto de buscas. Clique de novo no estado selecionado para ver todos os
+          estados.
         </span>
       </div>
 
@@ -137,9 +189,10 @@ export function ExploreTrendsPage({
           <select
             className="field"
             id="explore-state"
-            value={focusUF}
-            onChange={(e) => setFocusUF(e.target.value)}
+            value={selectedUF}
+            onChange={(e) => chooseUF(e.target.value)}
           >
+            <option value={ALL}>Todos os estados</option>
             {UFS.map((uf) => (
               <option key={uf} value={uf}>
                 {uf} · {UF_NAMES[uf]}
@@ -177,8 +230,16 @@ export function ExploreTrendsPage({
         {(
           [
             ["UFs consultadas", `${feed.responded}/27`, "Consulta Explore por código BR-UF"],
-            ["Termos distintos", distinctTerms, "Entre os mais buscados das 27 UFs"],
-            [`Aumentos repentinos · ${focusUF}`, breakouts, "Crescimento acima de 5.000%"],
+            [
+              "Termos distintos",
+              aggregateTop(feed.states).length,
+              "Entre os mais buscados das UFs",
+            ],
+            [
+              `Aumentos repentinos · ${allStates ? "Todas as UFs" : selectedUF}`,
+              breakouts,
+              allStates ? "Soma das ocorrências por UF" : "Crescimento acima de 5.000%",
+            ],
             ["Termos comparados", feed.comparisons.length, "Com índice por estado"],
           ] as [string, string | number, string][]
         ).map(([label, value, caption]) => (
@@ -196,8 +257,8 @@ export function ExploreTrendsPage({
             <div>
               <div className="card-title">Onde “{comparison?.term ?? "—"}” é mais buscado</div>
               <div className="card-sub">
-                Índice por UF: 100 = estado com maior proporção de buscas do termo. Clique para ver
-                os termos do estado.
+                Índice por UF: 100 = estado com maior proporção de buscas do termo. Clique em um
+                estado para ver seus termos; clique de novo para ver todos.
               </div>
             </div>
             <span className="tag dark">{cells.length} UFs COM DADO</span>
@@ -205,8 +266,8 @@ export function ExploreTrendsPage({
           <BrazilMap
             cells={cells}
             uf=""
-            focusUF={focusUF}
-            onSelect={setFocusUF}
+            focusUF={selectedUF}
+            onSelect={toggleUF}
             hint="Sem dado do Google não significa zero buscas: a fonte omite regiões com baixo volume."
             hotLabel={`Índice ≥ ${HIGH_INDEX}`}
             coldLabel={`Índice abaixo de ${HIGH_INDEX}`}
@@ -214,55 +275,37 @@ export function ExploreTrendsPage({
         </article>
 
         <aside className="card detail" aria-live="polite">
-          <div className="detail-eyebrow">CATEGORIA FINANÇAS · BR-{focusUF}</div>
-          <h2>{UF_NAMES[focusUF] ?? focusUF}</h2>
-          {state?.status === "falha_consulta" ? (
-            <div className="empty">
-              A consulta desta UF falhou na última coleta. Não há dados comprovados para exibir.
-            </div>
-          ) : (
+          {allStates ? (
             <>
-              <div className="detail-section">Mais buscados</div>
-              {top.length ? (
+              <div className="detail-eyebrow">CATEGORIA FINANÇAS · {usableStates.length} UFs</div>
+              <h2>Todos os estados</h2>
+              <div className="detail-section">Mais buscados em mais estados</div>
+              {aggTop.length ? (
                 <div className="explore-list">
-                  {top.map((t) => (
-                    <button
-                      type="button"
-                      key={t.key}
-                      className={"explore-bar" + (comparableKeys.has(t.key) ? " comparable" : "")}
-                      disabled={!comparableKeys.has(t.key)}
-                      title={
-                        comparableKeys.has(t.key)
-                          ? "Ver este termo no mapa entre estados"
-                          : "Termo sem comparação entre estados nesta coleta"
-                      }
-                      onClick={() => setTermKey(t.key)}
-                    >
-                      <span className="explore-bar-name">
-                        <b>{t.position}</b> {t.term}
-                      </span>
-                      <span className="bar-track">
-                        <span
-                          className="bar-fill"
-                          style={{ width: `${((t.index ?? 0) / maxTop) * 100}%` }}
-                        />
-                      </span>
-                      <span className="bar-num">{t.index ?? "—"}</span>
-                    </button>
-                  ))}
+                  {aggTop.map((t, i) =>
+                    termButton(
+                      t.key,
+                      <>
+                        <b>{i + 1}</b> {t.term}
+                      </>,
+                      `Índice médio ${t.avgIndex ?? "—"} nas UFs em que aparece`,
+                      (t.ufs.length / Math.max(1, usableStates.length)) * 100,
+                      `${t.ufs.length} UFs`,
+                    ),
+                  )}
                 </div>
               ) : (
                 <div className="empty">Nenhum termo neste recorte.</div>
               )}
-
-              <div className="detail-section">Em alta</div>
-              {rising.length ? (
+              <div className="detail-section">Em alta em mais estados</div>
+              {aggRising.length ? (
                 <div className="explore-list">
-                  {rising.map((t) => (
-                    <div className="explore-rising" key={t.key}>
+                  {aggRising.map((t) => (
+                    <div className="explore-rising" key={t.key} title={t.ufs.join(", ")}>
                       <span>{t.term}</span>
-                      <span className={"heat-pill " + (t.breakout ? "hot" : "warm")}>
-                        {fmtGrowth(t)}
+                      <span className={"heat-pill " + (t.breakoutUFs ? "hot" : "warm")}>
+                        {t.ufs.length} UF{t.ufs.length > 1 ? "s" : ""}
+                        {t.breakoutUFs ? ` · ${t.breakoutUFs} repentino` : ""}
                       </span>
                     </div>
                   ))}
@@ -271,10 +314,111 @@ export function ExploreTrendsPage({
                 <div className="empty">Nenhum termo em alta neste recorte.</div>
               )}
             </>
+          ) : (
+            <>
+              <div className="detail-eyebrow">CATEGORIA FINANÇAS · BR-{selectedUF}</div>
+              <h2>{UF_NAMES[selectedUF] ?? selectedUF}</h2>
+              {state?.status === "falha_consulta" ? (
+                <div className="empty">
+                  A consulta desta UF falhou na última coleta. Não há dados comprovados para exibir.
+                </div>
+              ) : (
+                <>
+                  <div className="detail-section">Mais buscados</div>
+                  {top.length ? (
+                    <div className="explore-list">
+                      {top.map((t) =>
+                        termButton(
+                          t.key,
+                          <>
+                            <b>{t.position}</b> {t.term}
+                          </>,
+                          `Índice ${t.index ?? "—"}`,
+                          ((t.index ?? 0) / maxTop) * 100,
+                          String(t.index ?? "—"),
+                        ),
+                      )}
+                    </div>
+                  ) : (
+                    <div className="empty">Nenhum termo neste recorte.</div>
+                  )}
+
+                  <div className="detail-section">Em alta</div>
+                  {rising.length ? (
+                    <div className="explore-list">
+                      {rising.map((t) => (
+                        <div className="explore-rising" key={t.key}>
+                          <span>{t.term}</span>
+                          <span className={"heat-pill " + (t.breakout ? "hot" : "warm")}>
+                            {fmtGrowth(t)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty">Nenhum termo em alta neste recorte.</div>
+                  )}
+                </>
+              )}
+              <button type="button" className="btn explore-all-btn" onClick={() => chooseUF(ALL)}>
+                Ver todos os estados
+              </button>
+            </>
           )}
           {loading && <div className="note">Verificando nova coleta…</div>}
         </aside>
       </div>
+
+      {allStates && (
+        <article className="card compare-summary">
+          <div className="card-title">Todos os estados · termos por UF</div>
+          <div className="card-sub">
+            Os 5 termos mais buscados e os 3 em alta de cada estado. Clique em um estado para abrir
+            o detalhe.
+          </div>
+          <div className="explore-states-grid">
+            {feed.states
+              .slice()
+              .sort((a, b) => (UF_NAMES[a.uf] ?? "").localeCompare(UF_NAMES[b.uf] ?? "", "pt-BR"))
+              .map((s) => {
+                const sTop = s.top.filter((t) => !onlyCore || t.core).slice(0, 5);
+                const sRising = s.rising.filter((t) => !onlyCore || t.core).slice(0, 3);
+                return (
+                  <button
+                    type="button"
+                    key={s.uf}
+                    className="explore-state-card"
+                    onClick={() => toggleUF(s.uf)}
+                  >
+                    <span className="explore-state-head">
+                      <strong>{UF_NAMES[s.uf]}</strong>
+                      <small>{s.uf}</small>
+                    </span>
+                    {s.status === "falha_consulta" ? (
+                      <span className="explore-state-empty">Sem coleta válida</span>
+                    ) : (
+                      <>
+                        <ol>
+                          {sTop.map((t) => (
+                            <li key={t.key}>
+                              <span>{t.term}</span>
+                              <em>{t.index ?? "—"}</em>
+                            </li>
+                          ))}
+                        </ol>
+                        {sRising.length > 0 && (
+                          <span className="explore-state-rising">
+                            Em alta: {sRising.map((t) => t.term).join(" · ")}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        </article>
+      )}
 
       {comparison && (
         <article className="card compare-summary">
@@ -288,8 +432,8 @@ export function ExploreTrendsPage({
               <button
                 type="button"
                 key={r.uf}
-                className={"bar-row" + (r.uf === focusUF ? " selected-row" : "")}
-                onClick={() => setFocusUF(r.uf)}
+                className={"bar-row" + (r.uf === selectedUF ? " selected-row" : "")}
+                onClick={() => toggleUF(r.uf)}
               >
                 <span className="bar-name">
                   {r.index != null ? `${i + 1}. ` : ""}

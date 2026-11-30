@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { UFS } from "@/lib/intelligence";
-import { fmtGrowth, isExploreStale, parseExploreFeed, rankComparison } from "@/lib/explore-trends";
+import {
+  aggregateRising,
+  aggregateTop,
+  fmtGrowth,
+  isExploreStale,
+  lastCollectedAt,
+  parseExploreFeed,
+  rankComparison,
+} from "@/lib/explore-trends";
 
 const fixture = () => ({
   schemaVersion: 1,
@@ -81,5 +89,43 @@ describe("feed Explore por UF", () => {
     const generated = Date.parse(feed.generatedAt);
     expect(isExploreStale(feed, generated + 10 * 3600000)).toBe(false);
     expect(isExploreStale(feed, generated + 19 * 3600000)).toBe(true);
+  });
+
+  it("no modo em lotes, usa a data real da coleta mais recente", () => {
+    const batched = {
+      ...fixture(),
+      geradoEm: "2026-11-30T20:00:00Z",
+      coleta: {
+        modo: "lotes",
+        coletaMaisAntiga: "2026-11-30T13:37:00Z",
+        coletaMaisRecente: "2026-11-30T17:40:00Z",
+      },
+    };
+    const feed = parseExploreFeed(batched, status);
+    expect(feed.collectedFrom).toBe("2026-11-30T13:37:00Z");
+    expect(lastCollectedAt(feed)).toBe("2026-11-30T17:40:00Z");
+    // Feed sem lotes: a data de geração é a própria coleta.
+    expect(lastCollectedAt(parseExploreFeed(fixture(), status))).toBe("2026-11-27T19:37:16.726Z");
+  });
+});
+
+describe("visão de todos os estados", () => {
+  const feed = parseExploreFeed(fixture(), status);
+
+  it("agrega os mais buscados por presença entre UFs, ignorando UF com falha", () => {
+    const top = aggregateTop(feed.states);
+    expect(top[0]!.term).toBe("dolar");
+    expect(top[0]!.ufs).toHaveLength(26);
+    expect(top[0]!.ufs).not.toContain("AC");
+    expect(top[0]!.avgIndex).toBe(100);
+    expect(top.find((t) => t.term === "fora da escala")!.avgIndex).toBeNull();
+    expect(aggregateTop(feed.states, true).map((t) => t.term)).toEqual(["dolar"]);
+  });
+
+  it("agrega os termos em alta contando aumentos repentinos", () => {
+    const rising = aggregateRising(feed.states);
+    expect(rising[0]!.term).toBe("trabuco bradesco");
+    expect(rising[0]!.breakoutUFs).toBe(26);
+    expect(rising.find((t) => t.term === "restituição")!.maxGrowthPct).toBe(120);
   });
 });
