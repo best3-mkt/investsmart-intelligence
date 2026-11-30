@@ -35,7 +35,8 @@ export function ExploreTrendsPage({
   const [onlyCore, setOnlyCore] = useState(false);
   const [termKey, setTermKey] = useState("");
   // "" = todos os estados. Clicar de novo no estado selecionado volta para essa visão.
-  const [selectedUF, setSelectedUF] = useState(focusUF);
+  // A página abre na visão de todos os estados.
+  const [selectedUF, setSelectedUF] = useState(ALL);
 
   useEffect(() => {
     let active = true;
