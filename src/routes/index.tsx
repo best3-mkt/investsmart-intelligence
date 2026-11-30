@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Compass, ListFilter, MapPinned, Database } from "lucide-react";
+import { Compass, ListFilter, MapPinned, Database, TrendingUp } from "lucide-react";
+import { ExploreTrendsPage } from "@/components/ExploreTrendsPage";
 import { AppSplash } from "@/components/AppSplash";
 import { StateRadar } from "@/components/StateRadar";
 import logo from "@/assets/investsmart-logo.png.asset.json";
@@ -33,8 +34,9 @@ export const Route = createFileRoute("/")({
   component: App,
 });
 
-type View = "radar" | "ranking" | "compare" | "sources";
+type View = "explore" | "radar" | "ranking" | "compare" | "sources";
 const NAV: [View, string][] = [
+  ["explore", "Mais buscados por UF"],
   ["radar", "Tendências por UF"],
   ["ranking", "Termos financeiros"],
   ["compare", "Comparar Estados"],
@@ -42,6 +44,7 @@ const NAV: [View, string][] = [
 ];
 
 const MOBILE_NAV = [
+  { value: "explore" as View, label: "Buscas", Icon: TrendingUp },
   { value: "radar" as View, label: "Radar", Icon: Compass },
   { value: "ranking" as View, label: "Termos", Icon: ListFilter },
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
@@ -49,7 +52,8 @@ const MOBILE_NAV = [
 ];
 
 function App() {
-  const [view, setView] = useState<View>("radar");
+  const [view, setView] = useState<View>("explore");
+  const [exploreRefreshVersion, setExploreRefreshVersion] = useState(0);
   const [uf, setUf] = useState("");
   const [focusUF, setFocusUF] = useState("SP");
   const [toast, setToast] = useState<string | null>(null);
@@ -112,6 +116,12 @@ function App() {
     setView("ranking");
   };
   const titles: Record<View, [string, string, string, string]> = {
+    explore: [
+      "InvestSmart · Google Trends Explore",
+      "MAIS BUSCADOS",
+      "POR ESTADO",
+      "Termos mais buscados e em alta na categoria Finanças de cada UF, com comparação entre estados.",
+    ],
     radar: [
       "InvestSmart · Inteligência geográfica",
       "TENDÊNCIAS",
@@ -215,11 +225,14 @@ function App() {
                 <p className="subtitle">{title[3]}</p>
               </div>
               <div className="head-tools">
-                {(view === "radar" || view === "sources") && (
+                {(view === "explore" || view === "radar" || view === "sources") && (
                   <VerifyBtn
-                    st={view === "radar" ? { ...feedSt, loading: false, error: null } : feedSt}
+                    st={view !== "sources" ? { ...feedSt, loading: false, error: null } : feedSt}
                     onClick={() => {
-                      if (view === "radar") {
+                      if (view === "explore") {
+                        setExploreRefreshVersion((value) => value + 1);
+                        showToast("Relendo o feed Explore publicado.");
+                      } else if (view === "radar") {
                         setStateRefreshVersion((value) => value + 1);
                         showToast("Reconsultando o feed estadual publicado.");
                       } else {
@@ -233,6 +246,13 @@ function App() {
             {view === "sources" && <RealNotice st={feedSt} />}
             {view === "sources" && !feedSt.feed && (
               <FeedEmptyState st={feedSt} onRetry={() => void loadFeed(true)} />
+            )}
+            {view === "explore" && (
+              <ExploreTrendsPage
+                focusUF={focusUF}
+                setFocusUF={setFocusUF}
+                refreshVersion={exploreRefreshVersion}
+              />
             )}
             {view === "radar" && (
               <StateRadar
@@ -324,6 +344,13 @@ function FeedEmptyState({ st, onRetry }: { st: FeedState; onRetry: () => void })
 
 function Sources({ feed }: { feed: FeedState }) {
   const items: [string, string, string, string, string][] = [
+    [
+      "EX",
+      "Google Trends Explore por estado",
+      "CATEGORIA FINANÇAS · 7 DIAS · POR UF",
+      "ok",
+      "Mais buscados por UF consulta o Google Trends Explore na categoria Finanças (id 7) para cada UF (geo=BR-UF), sem palavra-chave de entrada. Mostra os termos Top (índice 0–100 dentro da UF) e Em alta (crescimento frente ao período anterior), e compara entre estados os termos presentes em mais UFs. Fonte pública não oficial, coletada duas vezes ao dia; sem dado não equivale a zero.",
+    ],
     [
       "UF",
       "Google Trends por estado",

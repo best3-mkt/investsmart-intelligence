@@ -2094,3 +2094,98 @@ header.top {
   outline: 3px solid #9966ff80;
   outline-offset: 2px;
 }
+
+/* Termos por UF (Google Trends Explore) */
+.explore-list {
+  display: grid;
+  gap: 4px;
+  max-height: 300px;
+  overflow: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+.explore-bar {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(50px, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.explore-bar:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.explore-bar.comparable {
+  cursor: pointer;
+}
+.explore-bar.comparable:hover {
+  background: #fbf8ff;
+}
+.explore-bar.comparable .explore-bar-name {
+  color: #4e2582;
+}
+.explore-bar:focus-visible {
+  outline: 2px solid #9966ff;
+  outline-offset: 1px;
+}
+.explore-bar-name {
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explore-bar-name b {
+  display: inline-block;
+  min-width: 16px;
+  color: #a79bb3;
+  font-size: 9px;
+}
+.explore-bar .bar-num {
+  font-size: 10px;
+}
+.explore-rising {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #eeeaf4;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.explore-rising > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explore-rising .heat-pill {
+  flex-shrink: 0;
+  min-height: 22px;
+  padding: 3px 8px;
+  font-size: 10px;
+}
+.explore-ranking {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  column-gap: 22px;
+  margin-top: 6px;
+}
+.explore-ranking .bar-row {
+  margin: 4px 0;
+  padding: 4px 6px;
+  grid-template-columns: 140px 1fr 64px;
+}
+.explore-ranking .bar-row.selected-row {
+  background: #f6efff;
+}
