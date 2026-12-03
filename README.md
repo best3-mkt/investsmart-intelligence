@@ -9,7 +9,7 @@ Central de inteligência financeira regional da InvestSmart com dados reais do G
 
 - Front-end/SSR: React 19 + TanStack Start + Vite.
 - Identidade visual: Barlow, roxo InvestSmart, neon e base neutra.
-- Fonte pública atual: `gestaobankrio-code/investsmart-trends-feed`.
+- Fonte pública atual: `best3-mkt/investsmart-trends-feed`.
 - A interface lê `trends.json` e `status.json` sem expor credenciais Google.
 - Origem primária: GitHub Pages.
 - Origem de contingência: GitHub Raw.
@@ -70,7 +70,7 @@ bun run build
 
 O workflow `Notificar Growth Ops` envia `repository_dispatch` para:
 
-`gestaobankrio-code/growth-ops-investsmart`
+`best3-mkt/growth-ops-investsmart`
 
 Ele depende do secret de Actions:
 
@@ -82,7 +82,7 @@ O token nunca deve ser armazenado no repositório.
 
 A atualização do feed é responsabilidade do repositório:
 
-`gestaobankrio-code/investsmart-trends-feed`
+`best3-mkt/investsmart-trends-feed`
 
 A UI permanece operacional quando a origem principal falha, usando o fallback GitHub Raw, mas dados antigos são explicitamente marcados como desatualizados.
 

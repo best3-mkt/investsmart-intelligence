@@ -98,19 +98,30 @@ export function ExploreTrendsPage({
     () => new Set((feed?.comparisons ?? []).map((c) => c.key)),
     [feed],
   );
-  const cells = useMemo<MapCell[]>(
-    () =>
-      ranked
+  const hasComparison = Boolean(comparison);
+  const cells = useMemo<MapCell[]>(() => {
+    if (comparison) {
+      return ranked
         .filter((r) => r.index != null)
         .map((r) => ({
           uf: r.uf,
           count: r.index ?? 0,
           peak: r.index,
           hot: (r.index ?? 0) >= HIGH_INDEX,
-          title: `${UF_NAMES[r.uf]} · "${comparison?.term}": índice ${r.index}/100`,
-        })),
-    [ranked, comparison],
-  );
+          title: `${UF_NAMES[r.uf]} · "${comparison.term}": índice ${r.index}/100`,
+        }));
+    }
+    // Sem comparação publicada: o mapa mostra a cobertura da coleta por UF.
+    return (feed?.states ?? [])
+      .filter((s) => s.status !== "falha_consulta" && s.top.length > 0)
+      .map((s) => ({
+        uf: s.uf,
+        count: s.top.length,
+        peak: s.rising.filter((t) => t.breakout).length,
+        hot: true,
+        title: `${UF_NAMES[s.uf]} · mais buscado: ${s.top[0]?.term ?? "—"}`,
+      }));
+  }, [ranked, comparison, feed]);
 
   if (!feed) {
     return (
@@ -210,6 +221,9 @@ export function ExploreTrendsPage({
             onChange={(e) => setTermKey(e.target.value)}
             disabled={!feed.comparisons.length}
           >
+            {!feed.comparisons.length && (
+              <option value="">Comparação entre estados aguardando a próxima coleta</option>
+            )}
             {feed.comparisons.map((c) => (
               <option key={c.key} value={c.key}>
                 {c.term} · presente em {c.ufsPresent} UFs
@@ -241,7 +255,11 @@ export function ExploreTrendsPage({
               breakouts,
               allStates ? "Soma das ocorrências por UF" : "Crescimento acima de 5.000%",
             ],
-            ["Termos comparados", feed.comparisons.length, "Com índice por estado"],
+            [
+              "Termos comparados",
+              feed.comparisons.length,
+              feed.comparisons.length ? "Com índice por estado" : "Aguardando a próxima coleta",
+            ],
           ] as [string, string | number, string][]
         ).map(([label, value, caption]) => (
           <div className="kpi" key={label}>
@@ -256,10 +274,16 @@ export function ExploreTrendsPage({
         <article className="card map-card">
           <div className="card-head">
             <div>
-              <div className="card-title">Onde “{comparison?.term ?? "—"}” é mais buscado</div>
+              <div className="card-title">
+                {hasComparison
+                  ? `Onde “${comparison?.term}” é mais buscado`
+                  : "Estados com termos financeiros coletados"}
+              </div>
               <div className="card-sub">
-                Índice por UF: 100 = estado com maior proporção de buscas do termo. Clique em um
-                estado para ver seus termos; clique de novo para ver todos.
+                {hasComparison
+                  ? "Índice por UF: 100 = estado com maior proporção de buscas do termo."
+                  : "A comparação de um termo entre estados volta na próxima coleta; o Google limitou temporariamente essas consultas."}{" "}
+                Clique em um estado para ver seus termos; clique de novo para ver todos.
               </div>
             </div>
             <span className="tag dark">{cells.length} UFs COM DADO</span>
@@ -269,9 +293,13 @@ export function ExploreTrendsPage({
             uf=""
             focusUF={selectedUF}
             onSelect={toggleUF}
-            hint="Sem dado do Google não significa zero buscas: a fonte omite regiões com baixo volume."
-            hotLabel={`Índice ≥ ${HIGH_INDEX}`}
-            coldLabel={`Índice abaixo de ${HIGH_INDEX}`}
+            hint={
+              hasComparison
+                ? "Sem dado do Google não significa zero buscas: a fonte omite regiões com baixo volume."
+                : "Roxo = estado com termos coletados. Passe o mouse para ver o termo mais buscado."
+            }
+            hotLabel={hasComparison ? `Índice ≥ ${HIGH_INDEX}` : "UF com termos coletados"}
+            coldLabel={hasComparison ? `Índice abaixo de ${HIGH_INDEX}` : "Sem coleta válida"}
           />
         </article>
 

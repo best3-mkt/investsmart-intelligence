@@ -5,11 +5,12 @@ import { UF_NAMES } from "./intelligence";
 export const FEED_ORIGINS = [
   {
     name: "GitHub Pages",
-    base: "https://gestaobankrio-code.github.io/investsmart-trends-feed/data",
+    // A conta GitHub foi renomeada para best3-mkt; Pages e Raw não redirecionam o nome antigo.
+    base: "https://best3-mkt.github.io/investsmart-trends-feed/data",
   },
   {
     name: "GitHub Raw",
-    base: "https://raw.githubusercontent.com/gestaobankrio-code/investsmart-trends-feed/main/docs/data",
+    base: "https://raw.githubusercontent.com/best3-mkt/investsmart-trends-feed/main/docs/data",
   },
 ] as const;
 
