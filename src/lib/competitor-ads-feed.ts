@@ -28,6 +28,7 @@ export const OFERTA_LABELS: Record<string, string> = {
   isca_digital: "Isca digital (guia, e-book, simulador)",
   contato_direto: "Contato direto",
   produto_conta: "Produto/abertura de conta",
+  conteudo: "Conteúdo/argumento",
   institucional: "Institucional",
   sem_texto: "Sem texto",
 };

@@ -183,7 +183,7 @@ function App() {
       "Biblioteca de Anúncios da Meta · Brasil",
       "ANÚNCIOS DE",
       "CONCORRENTES",
-      "Anúncios ativos de XP, BTG, escritórios XP, EQI, Porto e Ademicon, coletados semanalmente.",
+      "Anúncios ativos de XP, BTG, escritórios XP (Avel, Blue3, SVN), EQI, Porto e Ademicon, coletados semanalmente.",
     ],
   };
   const title = titles[view];

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isAdsFeedStale, parseCompetitorAdsFeed } from "@/lib/competitor-ads-feed";
+import {
+  isAdsFeedStale,
+  ofertaLabel,
+  parseCompetitorAdsFeed,
+} from "@/lib/competitor-ads-feed";
 
 const status = { status: "ok", fonte: "meta_ad_library", versaoDados: "v1" };
 const feed = {
@@ -45,5 +49,12 @@ describe("competitor ads feed parser", () => {
     const parsed = parseCompetitorAdsFeed(feed, status);
     expect(isAdsFeedStale(parsed, new Date("2026-12-15T00:00:00Z"))).toBe(false);
     expect(isAdsFeedStale(parsed, new Date("2026-12-18T00:00:00Z"))).toBe(true);
+  });
+});
+
+describe("oferta labels", () => {
+  it("labels the conteudo offer code and keeps institucional", () => {
+    expect(ofertaLabel("conteudo")).toBe("Conteúdo/argumento");
+    expect(ofertaLabel("institucional")).toBe("Institucional");
   });
 });
