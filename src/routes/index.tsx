@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Compass, ListFilter, MapPinned, Database, TrendingUp } from "lucide-react";
+import { Compass, ListFilter, MapPinned, Database, TrendingUp, Megaphone } from "lucide-react";
+import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
+import { fetchCompetitorAdsFeed, isAdsFeedStale } from "@/lib/competitor-ads-feed";
 import { ExploreTrendsPage } from "@/components/ExploreTrendsPage";
 import { AppSplash } from "@/components/AppSplash";
 import { StateRadar } from "@/components/StateRadar";
@@ -34,13 +36,14 @@ export const Route = createFileRoute("/")({
   component: App,
 });
 
-type View = "explore" | "radar" | "ranking" | "compare" | "sources";
+type View = "explore" | "radar" | "ranking" | "compare" | "sources" | "ads";
 const NAV: [View, string][] = [
   ["explore", "Mais buscados por UF"],
   ["radar", "Tendências por UF"],
   ["ranking", "Termos financeiros"],
   ["compare", "Comparar Estados"],
   ["sources", "Fontes e Metodologia"],
+  ["ads", "Anúncios de concorrentes"],
 ];
 
 const MOBILE_NAV = [
@@ -49,6 +52,7 @@ const MOBILE_NAV = [
   { value: "ranking" as View, label: "Termos", Icon: ListFilter },
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
   { value: "sources" as View, label: "Fontes", Icon: Database },
+  { value: "ads" as View, label: "Concorrentes", Icon: Megaphone },
 ];
 
 function App() {
@@ -99,6 +103,35 @@ function App() {
     },
     [showToast],
   );
+  const [adsSt, setAdsSt] = useState<AdsFeedState>({ feed: null, error: null, loading: true });
+  const adsInFlight = useRef(false);
+  const loadAds = useCallback(
+    async (manual = false) => {
+      if (adsInFlight.current) return;
+      adsInFlight.current = true;
+      setAdsSt((p) => ({ ...p, loading: true }));
+      try {
+        const feed = await fetchCompetitorAdsFeed();
+        setAdsSt({ feed, error: null, loading: false });
+        if (manual)
+          showToast(
+            `Feed de anúncios relido: ${feed.anuncios.length} anúncios${isAdsFeedStale(feed) ? " · dados desatualizados" : ""}. Nenhuma nova coleta foi feita.`,
+          );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setAdsSt((p) => ({ ...p, error: message, loading: false }));
+        if (manual) showToast("Falha ao reler o feed de anúncios: " + message);
+      } finally {
+        adsInFlight.current = false;
+      }
+    },
+    [showToast],
+  );
+  useEffect(() => {
+    void loadAds();
+    const interval = setInterval(() => void loadAds(), POLL_MS);
+    return () => clearInterval(interval);
+  }, [loadAds]);
   useEffect(() => {
     void loadFeed();
     const interval = setInterval(() => void loadFeed(), POLL_MS);
@@ -146,6 +179,12 @@ function App() {
       "SEM COMPLEXIDADE",
       "Dados reais com relevância financeira validada. Sem volume estimado, sem dados simulados.",
     ],
+    ads: [
+      "Biblioteca de Anúncios da Meta · Brasil",
+      "ANÚNCIOS DE",
+      "CONCORRENTES",
+      "Anúncios ativos de XP, BTG, escritórios XP, EQI, Porto e Ademicon, coletados semanalmente.",
+    ],
   };
   const title = titles[view];
   const health = !feedSt.feed
@@ -155,6 +194,18 @@ function App() {
     : isStale(feedSt.feed)
       ? "stale"
       : "ok";
+  const adsHealth = !adsSt.feed
+    ? adsSt.loading
+      ? "loading"
+      : "error"
+    : isAdsFeedStale(adsSt.feed)
+      ? "stale"
+      : "ok";
+  const adsLabel = adsSt.feed
+    ? `META AD LIBRARY · COLETA ${new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(new Date(adsSt.feed.dataColeta))}`
+    : adsSt.loading
+      ? "META AD LIBRARY · VERIFICANDO"
+      : "META AD LIBRARY · INDISPONÍVEL";
   const healthLabel =
     health === "ok"
       ? "GOOGLE TRENDS · ATUALIZADO"
@@ -177,9 +228,13 @@ function App() {
           <strong>Central de Inteligência de Buscas</strong>
         </div>
         <div className="top-meta">
-          <span className={"env " + health}>
+          <span className={"env " + (view === "ads" ? adsHealth : health)}>
             <i className="dot" aria-hidden="true" />
-            {view === "sources" ? healthLabel : "GOOGLE TRENDS · CONSULTA POR UF"}
+            {view === "ads"
+              ? adsLabel
+              : view === "sources"
+                ? healthLabel
+                : "GOOGLE TRENDS · CONSULTA POR UF"}
           </span>
           <div className="user-badge" aria-hidden="true">
             IS
@@ -225,6 +280,7 @@ function App() {
                 <p className="subtitle">{title[3]}</p>
               </div>
               <div className="head-tools">
+                {view === "ads" && <VerifyBtn st={adsSt} onClick={() => void loadAds(true)} />}
                 {(view === "explore" || view === "radar" || view === "sources") && (
                   <VerifyBtn
                     st={view !== "sources" ? { ...feedSt, loading: false, error: null } : feedSt}
@@ -269,7 +325,8 @@ function App() {
             {view === "compare" && (
               <CompareStatesPage focusTerm={crossViewTerm} onExploreTerm={openTermDetails} />
             )}
-            {view === "sources" && <Sources feed={feedSt} />}
+            {view === "sources" && <Sources feed={feedSt} ads={adsSt} />}
+            {view === "ads" && <CompetitorAdsPage st={adsSt} onRetry={() => void loadAds(true)} />}
           </section>
           <footer className="footer">
             <span>INVESTSMART · INTELIGÊNCIA DE BUSCAS</span>
@@ -298,7 +355,13 @@ function App() {
   );
 }
 
-function VerifyBtn({ st, onClick }: { st: FeedState; onClick: () => void }) {
+function VerifyBtn({
+  st,
+  onClick,
+}: {
+  st: { loading: boolean; error: string | null };
+  onClick: () => void;
+}) {
   return (
     <Button
       variant="ghost"
@@ -342,7 +405,7 @@ function FeedEmptyState({ st, onRetry }: { st: FeedState; onRetry: () => void })
   );
 }
 
-function Sources({ feed }: { feed: FeedState }) {
+function Sources({ feed, ads }: { feed: FeedState; ads: AdsFeedState }) {
   const items: [string, string, string, string, string][] = [
     [
       "EX",
@@ -386,6 +449,21 @@ function Sources({ feed }: { feed: FeedState }) {
       feed.feed
         ? `Leitura redundante sem credenciais (${feed.feed.origin ?? "origem não identificada"}). ${feed.feed.records.length} registros · ${feed.feed.terms.length} termos · ${new Set(feed.feed.records.map((r) => r.uf)).size} UFs. Extração: ${feed.feed.generatedAt ? fmtDateTime(feed.feed.generatedAt) : "não informada"} · idade da fonte: ${feedAgeDays(feed.feed) ?? "?"} dias. ${feed.feed.isStaticSample ? "AMOSTRA ESTÁTICA; coleta automatizada ainda não validada." : "Dados reais do feed; atualização automática da coleta deve ser validada separadamente."}`
         : "O feed público não pôde ser lido. Nenhum dado fictício é exibido em substituição.",
+    ],
+    [
+      "MA",
+      "Biblioteca de Anúncios da Meta",
+      ads.feed
+        ? isAdsFeedStale(ads.feed)
+          ? "LIDO · DESATUALIZADO"
+          : "LIDO · ATUAL"
+        : ads.loading
+          ? "VERIFICANDO"
+          : "FALHA NA LEITURA",
+      ads.feed && !isAdsFeedStale(ads.feed) ? "ok" : "warn",
+      ads.feed
+        ? `Feed público semanal, sem credenciais (${ads.feed.origin ?? "origem não identificada"}). Coleta: ${fmtDateTime(ads.feed.dataColeta)} · ${ads.feed.concorrentes.filter((c) => c.coletado).length} de ${ads.feed.concorrentes.length} concorrentes coletados · ${ads.feed.anuncios.length} anúncios. A Meta não divulga investimento nem impressões de anúncios comerciais no Brasil.`
+        : "O feed de anúncios não pôde ser lido. Nenhum dado fictício é exibido em substituição.",
     ],
   ];
   return (

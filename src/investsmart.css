@@ -2272,3 +2272,28 @@ header.top {
   font-size: 11px;
   color: #81788a;
 }
+
+/* Anúncios de concorrentes */
+.ads-block { margin-bottom: 13px; }
+.ads-small { font-size: 10px; color: #918997; margin-top: 2px; }
+.ads-kpi-name { font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ads-cellbar { height: 3px; background: #f0edf4; border-radius: 3px; margin-top: 5px; max-width: 140px; }
+.ads-cellbar i { display: block; height: 100%; background: #9966ff; border-radius: 3px; }
+.ads-scroll { max-height: 520px; overflow: auto; }
+.ads-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.ads-filters { margin: 12px 15px; }
+.ads-more { padding: 10px; text-align: center; }
+.ads-drawer { border-color: #9966ff; }
+.ads-drawer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; padding: 14px 15px; }
+.ads-drawer h4 { font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b38b7; margin: 10px 0 6px; font-weight: 800; }
+.ads-pages { font-size: 11px; padding-left: 16px; margin: 0; }
+.ads-spark { width: 100%; max-width: 260px; height: 50px; }
+.ads-matrix { min-width: 700px; }
+.ads-heat { text-align: center; font-weight: 700; }
+.ads-limits { font-size: 11px; padding-left: 16px; margin: 8px 0; }
+.mobile-tabbar { grid-template-columns: repeat(6, minmax(0, 1fr)) !important; }
+@media (max-width: 740px) {
+  .ads-drawer-grid { grid-template-columns: 1fr; }
+  .ads-scroll { max-height: 55vh; }
+  .ads-filters { margin: 10px; }
+}

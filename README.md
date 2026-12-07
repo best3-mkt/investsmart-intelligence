@@ -22,6 +22,7 @@ Central de inteligência financeira regional da InvestSmart com dados reais do G
 2. Termos financeiros: cada palavra única, com temperatura predominante observada.
 3. Comparar Estados: Quente / Morno / Frio ou Sem comparação por UF.
 4. Fontes e Metodologia: dados, limites e situação das integrações.
+5. Anúncios de concorrentes: anúncios ativos de concorrentes na Biblioteca de Anúncios da Meta (feed semanal `competitor-ads.json`), com ranking, temas, ofertas e lista filtrável; mostra volume e comportamento, não verba.
 
 ## Qualidade
 
