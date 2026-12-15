@@ -10,6 +10,7 @@ import {
   isAmbiguousAccessError,
   isMissingTablesError,
   optNum,
+  reqBool,
   reqNum,
   saoPauloToday,
 } from "./ga4";
@@ -182,6 +183,89 @@ HAVING sessoes >= 5
 ORDER BY sessoes DESC
 LIMIT 50`;
 
+// Rolagem e seções: marcos de 25/50/75% (scroll_depth) e seções vistas (section_view) só existem
+// em investsmart.com.br desde 15/12/2026; o marco de 90% vem do evento padrão scroll do GA4.
+const WINDOW = String.raw`_TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY)) AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))`;
+export const Q_SCROLL_PAGES = String.raw`
+WITH ev AS (
+  SELECT user_pseudo_id, event_name,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS sessao,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location') AS url,
+    (SELECT COALESCE(value.int_value, SAFE_CAST(value.double_value AS INT64), SAFE_CAST(value.string_value AS INT64)) FROM UNNEST(event_params) WHERE key = 'percent_scrolled') AS pct
+  FROM ${EVENTS}
+  WHERE ${WINDOW}
+    AND event_name IN ('page_view', 'scroll', 'scroll_depth')
+),
+pagina_sessao AS (
+  SELECT NET.HOST(url) AS dominio,
+    IFNULL(NULLIF(REGEXP_REPLACE(REGEXP_EXTRACT(url, r'^https?://[^/?#]+(/[^?#]*)?'), r'/+$', ''), ''), '/') AS pagina,
+    CONCAT(user_pseudo_id, '.', CAST(sessao AS STRING)) AS sess,
+    COUNTIF(event_name = 'page_view') AS views,
+    COUNTIF(event_name = 'scroll_depth') AS marcos,
+    GREATEST(
+      IFNULL(MAX(IF(event_name = 'scroll_depth', pct, NULL)), 0),
+      IF(COUNTIF(event_name = 'scroll') > 0, 90, 0)
+    ) AS profundidade
+  FROM ev
+  WHERE url IS NOT NULL AND sessao IS NOT NULL
+  GROUP BY 1, 2, 3
+)
+SELECT dominio, pagina,
+  COUNT(*) AS sessoes,
+  COUNTIF(marcos > 0) > 0 AS medido_por_marcos,
+  ROUND(100 * COUNTIF(profundidade >= 25) / COUNT(*), 1) AS pct_25,
+  ROUND(100 * COUNTIF(profundidade >= 50) / COUNT(*), 1) AS pct_50,
+  ROUND(100 * COUNTIF(profundidade >= 75) / COUNT(*), 1) AS pct_75,
+  ROUND(100 * COUNTIF(profundidade >= 90) / COUNT(*), 1) AS pct_90
+FROM pagina_sessao
+WHERE dominio IS NOT NULL AND views > 0
+GROUP BY dominio, pagina
+HAVING sessoes >= 5
+ORDER BY sessoes DESC
+LIMIT 50`;
+export const Q_SECTIONS = String.raw`
+WITH ev AS (
+  SELECT user_pseudo_id, event_name,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS sessao,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location') AS url,
+    (SELECT COALESCE(value.int_value, SAFE_CAST(value.double_value AS INT64), SAFE_CAST(value.string_value AS INT64)) FROM UNNEST(event_params) WHERE key = 'section_index') AS idx,
+    (SELECT COALESCE(value.int_value, SAFE_CAST(value.double_value AS INT64), SAFE_CAST(value.string_value AS INT64)) FROM UNNEST(event_params) WHERE key = 'section_total') AS total,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'section_name') AS nome
+  FROM ${EVENTS}
+  WHERE ${WINDOW}
+    AND event_name IN ('page_view', 'section_view')
+),
+base AS (
+  SELECT NET.HOST(url) AS dominio,
+    IFNULL(NULLIF(REGEXP_REPLACE(REGEXP_EXTRACT(url, r'^https?://[^/?#]+(/[^?#]*)?'), r'/+$', ''), ''), '/') AS pagina,
+    CONCAT(user_pseudo_id, '.', CAST(sessao AS STRING)) AS sess,
+    event_name, idx, total, nome
+  FROM ev
+  WHERE url IS NOT NULL AND sessao IS NOT NULL
+),
+paginas AS (
+  SELECT dominio, pagina, COUNT(DISTINCT sess) AS sessoes_pagina
+  FROM base WHERE event_name = 'page_view' AND dominio IS NOT NULL
+  GROUP BY 1, 2
+  HAVING sessoes_pagina >= 5
+),
+secoes AS (
+  SELECT dominio, pagina, idx,
+    MAX(total) AS total_secoes,
+    APPROX_TOP_COUNT(nome, 1)[OFFSET(0)].value AS nome_secao,
+    COUNT(DISTINCT sess) AS sessoes_viram
+  FROM base
+  WHERE event_name = 'section_view' AND idx IS NOT NULL
+  GROUP BY 1, 2, 3
+)
+SELECT s.dominio, s.pagina, s.idx AS secao, s.total_secoes, s.nome_secao,
+  p.sessoes_pagina, s.sessoes_viram,
+  ROUND(LEAST(100, 100 * s.sessoes_viram / p.sessoes_pagina), 1) AS pct_viram
+FROM secoes s
+JOIN paginas p USING (dominio, pagina)
+ORDER BY p.sessoes_pagina DESC, s.dominio, s.pagina, s.idx
+LIMIT 300`;
+
 class MissingTables extends Error {}
 class AmbiguousAccess extends Error {}
 
@@ -322,7 +406,7 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
   try {
     token = await accessToken(clientEmail, privateKey);
     const bearer = token;
-    // Dois lotes: o servidor aceita no máximo 6 chamadas externas simultâneas.
+    // Três lotes (4 + 3 + 2): o servidor aceita no máximo 6 chamadas externas simultâneas.
     const [totals, days, domains, journey] = await Promise.all([
       runQuery(bearer, Q_TOTALS),
       runQuery(bearer, Q_DAYS),
@@ -333,6 +417,10 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
       runQuery(bearer, Q_ORIGIN),
       runQuery(bearer, Q_DWELL_DOMAINS),
       runQuery(bearer, Q_DWELL_PAGES),
+    ]);
+    const [scrollPages, sections] = await Promise.all([
+      runQuery(bearer, Q_SCROLL_PAGES),
+      runQuery(bearer, Q_SECTIONS),
     ]);
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
@@ -418,6 +506,38 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
                 tempoMedianoSeg: optNum(row["tempo_mediano_seg"]),
                 pctMenos10s: optNum(row["pct_menos_10s"]),
                 pctMais1min: optNum(row["pct_mais_1min"]),
+              },
+            ]
+          : [],
+      ),
+      scrollPages: scrollPages.flatMap((row) =>
+        row["dominio"] && row["pagina"]
+          ? [
+              {
+                dominio: row["dominio"],
+                pagina: row["pagina"],
+                sessoes: reqNum(row["sessoes"], "sessoes"),
+                medidoPorMarcos: reqBool(row["medido_por_marcos"], "medido_por_marcos"),
+                pct25: optNum(row["pct_25"]),
+                pct50: optNum(row["pct_50"]),
+                pct75: optNum(row["pct_75"]),
+                pct90: optNum(row["pct_90"]),
+              },
+            ]
+          : [],
+      ),
+      sections: sections.flatMap((row) =>
+        row["dominio"] && row["pagina"]
+          ? [
+              {
+                dominio: row["dominio"],
+                pagina: row["pagina"],
+                secao: reqNum(row["secao"], "secao"),
+                totalSecoes: optNum(row["total_secoes"]),
+                nomeSecao: row["nome_secao"] || null,
+                sessoesPagina: reqNum(row["sessoes_pagina"], "sessoes_pagina"),
+                sessoesViram: reqNum(row["sessoes_viram"], "sessoes_viram"),
+                pctViram: optNum(row["pct_viram"]),
               },
             ]
           : [],

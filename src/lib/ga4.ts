@@ -57,6 +57,27 @@ export interface Ga4DwellPage {
   pctMenos10s: number | null;
   pctMais1min: number | null;
 }
+export interface Ga4ScrollPage {
+  dominio: string;
+  pagina: string;
+  sessoes: number;
+  /** false = página sem os marcos de 25/50/75% (só o marco padrão de 90% do GA4). */
+  medidoPorMarcos: boolean;
+  pct25: number | null;
+  pct50: number | null;
+  pct75: number | null;
+  pct90: number | null;
+}
+export interface Ga4SectionRow {
+  dominio: string;
+  pagina: string;
+  secao: number;
+  totalSecoes: number | null;
+  nomeSecao: string | null;
+  sessoesPagina: number;
+  sessoesViram: number;
+  pctViram: number | null;
+}
 export interface Ga4Data {
   totals: Ga4Totals;
   days: Ga4Day[];
@@ -65,6 +86,8 @@ export interface Ga4Data {
   origins: Ga4Origin[];
   dwellDomains: Ga4DwellDomain[];
   dwellPages: Ga4DwellPage[];
+  scrollPages: Ga4ScrollPage[];
+  sections: Ga4SectionRow[];
   readAt: string;
 }
 export type Ga4Result =
@@ -98,6 +121,12 @@ export function reqNum(value: string | null | undefined, column: string): number
   if (!Number.isFinite(n))
     throw new Error(`Resposta do BigQuery sem valor numérico em "${column}".`);
   return n;
+}
+/** Booleano obrigatório do BigQuery ("true"/"false"); ausente derruba a leitura. */
+export function reqBool(value: string | null | undefined, column: string): boolean {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`Resposta do BigQuery sem valor verdadeiro/falso em "${column}".`);
 }
 export function optNum(value: string | null | undefined): number | null {
   if (value == null || value === "") return null;
@@ -191,4 +220,40 @@ export function sortDwellPages(rows: Ga4DwellPage[], by: DwellPageSort): Ga4Dwel
       ? b.sessoes - a.sessoes
       : (b.tempoMedianoSeg ?? -1) - (a.tempoMedianoSeg ?? -1) || b.sessoes - a.sessoes,
   );
+}
+
+export interface Ga4SectionGroup {
+  key: string;
+  dominio: string;
+  pagina: string;
+  sessoesPagina: number;
+  sections: Ga4SectionRow[];
+}
+/** Agrupa as seções por página (domínio + caminho): páginas com mais visitas primeiro, seções de cima para baixo. */
+export function groupSections(rows: Ga4SectionRow[]): Ga4SectionGroup[] {
+  const groups = new Map<string, Ga4SectionGroup>();
+  for (const row of rows) {
+    const key = `${row.dominio}${row.pagina}`;
+    const group = groups.get(key);
+    if (group) group.sections.push(row);
+    else
+      groups.set(key, {
+        key,
+        dominio: row.dominio,
+        pagina: row.pagina,
+        sessoesPagina: row.sessoesPagina,
+        sections: [row],
+      });
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, sections: [...group.sections].sort((a, b) => a.secao - b.secao) }))
+    .sort((a, b) => b.sessoesPagina - a.sessoesPagina || a.key.localeCompare(b.key, "pt-BR"));
+}
+
+/** Número da primeira seção (de cima para baixo) vista por menos de 50% das visitas; sem dado não conta. */
+export function firstSectionBelowHalf(sections: Ga4SectionRow[]): number | null {
+  const hit = [...sections]
+    .sort((a, b) => a.secao - b.secao)
+    .find((section) => section.pctViram != null && section.pctViram < 50);
+  return hit ? hit.secao : null;
 }

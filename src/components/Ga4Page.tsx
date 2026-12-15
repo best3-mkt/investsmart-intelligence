@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -7,8 +7,12 @@ import {
   GA4_NOT_CONFIGURED_MESSAGE,
   GA4_NO_TABLES_MESSAGE,
   type DwellPageSort,
+  type Ga4ScrollPage,
+  type Ga4SectionRow,
   campaignLabel,
+  firstSectionBelowHalf,
   fmtDuration,
+  groupSections,
   sortDwellPages,
   originByChannel,
 } from "@/lib/ga4";
@@ -61,7 +65,15 @@ const TIP = {
   mais1min: "Percentual de visitas com pelo menos 1 minuto de atenção: sinal de leitura real.",
   pagina:
     "Caminho da página, sem os parâmetros do link (UTM, gclid, fbclid). Só aparecem páginas com 5 ou mais visitas.",
+  rolagem:
+    "Percentual de visitas que rolaram até cada ponto da página. 25/50/75% e seções vêm da medição instalada no site em 15/12/2026; 90% vem do GA4 padrão. Só inclui quem aceitou cookies.",
+  naoMedido: "Esta página ainda não tem a medição por marcos; só o GA4 padrão mede 90%.",
+  secao:
+    "Uma seção conta como vista quando aparece de verdade na tela (40% dela, ou metade da tela se for muito alta).",
+  nomeSecao: "Nome curto tirado do título da seção ou das primeiras palavras do texto.",
 } as const;
+const tipMarco = (marco: number) =>
+  `Percentual de visitas a esta página que rolaram até pelo menos ${marco}% da altura.`;
 
 /** Ícone de explicação: abre ao passar o mouse, ao receber foco e ao tocar. */
 function Info({ label, text }: { label: string; text: string }) {
@@ -96,6 +108,183 @@ function Th({ label, tip }: { label: string; tip: string }) {
         <Info label={label} text={tip} />
       </span>
     </th>
+  );
+}
+
+const clampPct = (value: number) => Math.min(100, Math.max(0, value));
+
+function PctCell({
+  label,
+  value,
+  measured = true,
+}: {
+  label: string;
+  value: number | null;
+  measured?: boolean;
+}) {
+  return (
+    <td data-label={label}>
+      {!measured ? (
+        <span className="ga4-th ga4-unmeasured">
+          Não medido
+          <Info label={`${label}: não medido`} text={TIP.naoMedido} />
+        </span>
+      ) : value == null ? (
+        "Sem dados"
+      ) : (
+        <span className="ga4-pct">
+          <span>{nf1.format(value)}%</span>
+          <span className="ga4-pct-track" aria-hidden="true">
+            <i style={{ width: `${clampPct(value)}%` }} />
+          </span>
+        </span>
+      )}
+    </td>
+  );
+}
+
+function ScrollSection({
+  scrollPages,
+  sections,
+}: {
+  scrollPages: Ga4ScrollPage[];
+  sections: Ga4SectionRow[];
+}) {
+  const pages = [...scrollPages].sort((a, b) => b.sessoes - a.sessoes);
+  const groups = groupSections(sections);
+  const [pageKey, setPageKey] = useState<string | null>(null);
+  const selectId = useId();
+  const group = groups.find((g) => g.key === pageKey) ?? groups[0];
+  const dropAt = group ? firstSectionBelowHalf(group.sections) : null;
+  return (
+    <article className="card ads-block">
+      <div className="card-head">
+        <div>
+          <div className="card-title ga4-th">
+            Até onde as pessoas rolam
+            <Info label="Até onde as pessoas rolam" text={TIP.rolagem} />
+          </div>
+          <div className="card-sub">
+            Quantas visitas chegam a cada ponto da página e quais seções são vistas.
+          </div>
+        </div>
+        <span className="tag">DESDE 15/12</span>
+      </div>
+      <div className="table-container ads-scroll">
+        <table>
+          <thead>
+            <tr>
+              <Th label="Domínio" tip={TIP.dominio} />
+              <Th label="Página" tip={TIP.pagina} />
+              <Th label="Visitas" tip={TIP.visitas} />
+              <Th label="Chegaram a 25%" tip={tipMarco(25)} />
+              <Th label="Chegaram a 50%" tip={tipMarco(50)} />
+              <Th label="Chegaram a 75%" tip={tipMarco(75)} />
+              <Th label="Chegaram a 90%" tip={tipMarco(90)} />
+            </tr>
+          </thead>
+          <tbody>
+            {pages.length === 0 && (
+              <tr>
+                <td className="empty" colSpan={7}>
+                  Nenhuma página com 5 ou mais visitas no período.
+                </td>
+              </tr>
+            )}
+            {pages.map((p) => (
+              <tr key={`${p.dominio}|${p.pagina}`}>
+                <td data-label="Domínio">
+                  <strong>{p.dominio}</strong>
+                </td>
+                <td data-label="Página" className="ga4-path">
+                  {p.pagina}
+                </td>
+                <td data-label="Visitas">{nf.format(p.sessoes)}</td>
+                <PctCell label="Chegaram a 25%" value={p.pct25} measured={p.medidoPorMarcos} />
+                <PctCell label="Chegaram a 50%" value={p.pct50} measured={p.medidoPorMarcos} />
+                <PctCell label="Chegaram a 75%" value={p.pct75} measured={p.medidoPorMarcos} />
+                <PctCell label="Chegaram a 90%" value={p.pct90} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="ga4-subhead">
+        <div className="ga4-hbars-title ga4-th">
+          Seções da página
+          <Info label="Seções da página" text={TIP.secao} />
+        </div>
+        {group && (
+          <div className="ga4-select">
+            <label htmlFor={selectId}>Página</label>
+            <select
+              id={selectId}
+              value={group.key}
+              onChange={(event) => setPageKey(event.target.value)}
+            >
+              {groups.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.key}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+      {!group ? (
+        <p className="ga4-sections-empty">
+          Ainda sem dados de seções: a medição começou em 15/12/2026 e aparece após a próxima
+          exportação diária.
+        </p>
+      ) : (
+        <div className="ga4-sections">
+          <div className="ga4-sections-legend ga4-th">
+            {nf.format(group.sessoesPagina)} visitas à página · posição e nome da seção
+            <Info label="Nome da seção" text={TIP.nomeSecao} />
+          </div>
+          <div role="list" aria-label={`Seções vistas em ${group.key}, de cima para baixo`}>
+            {group.sections.map((s) => {
+              const title =
+                s.totalSecoes == null ? `Seção ${s.secao}` : `Seção ${s.secao} de ${s.totalSecoes}`;
+              return (
+                <div
+                  className={"ga4-section" + (s.secao === dropAt ? " alert" : "")}
+                  role="listitem"
+                  key={s.secao}
+                >
+                  <div className="ga4-section-head">
+                    <span className="ga4-th ga4-section-name">
+                      <span>
+                        {title}
+                        {s.nomeSecao ? (
+                          <>
+                            {" · "}
+                            <b>{s.nomeSecao}</b>
+                          </>
+                        ) : null}
+                      </span>
+                      <Info
+                        label={title}
+                        text={`${nf.format(s.sessoesViram)} de ${nf.format(s.sessoesPagina)} visitas à página viram esta seção.`}
+                      />
+                    </span>
+                    <strong>
+                      {s.pctViram == null ? "Sem dados" : `${nf1.format(s.pctViram)}%`}
+                    </strong>
+                  </div>
+                  <span className="ga4-hbar-track" aria-hidden="true">
+                    {s.pctViram != null && <i style={{ width: `${clampPct(s.pctViram)}%` }} />}
+                  </span>
+                  {s.secao === dropAt && (
+                    <span className="ga4-section-flag">Metade das visitas para antes daqui</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -182,6 +371,7 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
 
 function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
   const { totals, days, domains, journey, origins, dwellDomains, dwellPages } = data;
+  const { scrollPages, sections } = data;
   const [pageSort, setPageSort] = useState<DwellPageSort>("visitas");
   const sortedPages = sortDwellPages(dwellPages, pageSort);
   const medians = dwellDomains.filter((d) => d.tempoMedianoSeg != null);
@@ -359,6 +549,8 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           </table>
         </div>
       </article>
+
+      <ScrollSection scrollPages={scrollPages} sections={sections} />
 
       <article className="card ads-block">
         <div className="card-head">
@@ -582,6 +774,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           <li>
             Tempo de permanência é o tempo ativo (aba em primeiro plano) medido pelo GA4; a última
             página de uma visita pode registrar menos tempo que o real.
+          </li>
+          <li>
+            Rolagem e seções só são medidas em investsmart.com.br desde 15/12/2026; nas landing
+            pages de outros endereços só existe o marco de 90%.
           </li>
           <li>Uma LP Lovable só aparece aqui se carregar a tag G-L6M2P9XZVW.</li>
           <li>São exibidos somente números agregados, sem dados individuais de visitantes.</li>

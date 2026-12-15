@@ -7,14 +7,24 @@ import {
   campaignLabel,
   originByChannel,
   fillDays,
+  firstSectionBelowHalf,
   fmtDuration,
+  groupSections,
+  reqBool,
   sortDwellPages,
   isMissingTablesError,
   optNum,
   reqNum,
   saoPauloToday,
 } from "@/lib/ga4";
-import { Q_DWELL_DOMAINS, Q_DWELL_PAGES, Q_ORIGIN, readGa4 } from "@/lib/ga4.server";
+import {
+  Q_DWELL_DOMAINS,
+  Q_DWELL_PAGES,
+  Q_ORIGIN,
+  Q_SCROLL_PAGES,
+  Q_SECTIONS,
+  readGa4,
+} from "@/lib/ga4.server";
 
 describe("GA4 / BigQuery", () => {
   it("sem segredo configurado devolve 'não configurada', sem números", async () => {
@@ -133,6 +143,67 @@ describe("GA4 / BigQuery", () => {
     expect(Q_DWELL_PAGES).toContain("HAVING sessoes >= 5");
     for (const query of [Q_DWELL_DOMAINS, Q_DWELL_PAGES]) {
       expect(query).toContain("`investsmart-intelligence.analytics_352116736.events_*`");
+      expect(query.trimStart().startsWith("WITH")).toBe(true);
+      expect(query.slice(query.lastIndexOf("\nSELECT"))).not.toContain("user_pseudo_id");
+      expect(query).not.toMatch(/spend|impression|clicks|cpc|cpl|cost/i);
+    }
+  });
+
+  it("rolagem: agrupa seções por página e acha a primeira vista por menos da metade", () => {
+    const row = (
+      pagina: string,
+      secao: number,
+      sessoesPagina: number,
+      pctViram: number | null,
+    ) => ({
+      dominio: "investsmart.com.br",
+      pagina,
+      secao,
+      totalSecoes: 4,
+      nomeSecao: `s${secao}`,
+      sessoesPagina,
+      sessoesViram: 1,
+      pctViram,
+    });
+    const groups = groupSections([
+      row("/sobre", 2, 20, 40),
+      row("/", 3, 80, 49.9),
+      row("/", 1, 80, 100),
+      row("/sobre", 1, 20, 90),
+      row("/", 2, 80, 50),
+      row("/", 4, 80, 30),
+    ]);
+    expect(groups.map((g) => [g.key, g.sessoesPagina])).toEqual([
+      ["investsmart.com.br/", 80],
+      ["investsmart.com.br/sobre", 20],
+    ]);
+    expect(groups[0]?.sections.map((s) => s.secao)).toEqual([1, 2, 3, 4]);
+    // exatamente 50% ainda não é "abaixo de 50%"; a primeira abaixo é a seção 3
+    expect(firstSectionBelowHalf(groups[0]?.sections ?? [])).toBe(3);
+    expect(firstSectionBelowHalf(groups[1]?.sections ?? [])).toBe(2);
+    // sem queda, ou sem dado, não há destaque
+    expect(firstSectionBelowHalf([row("/", 1, 10, 80), row("/", 2, 10, null)])).toBeNull();
+    expect(groupSections([])).toEqual([]);
+    expect(reqBool("true", "medido_por_marcos")).toBe(true);
+    expect(reqBool("false", "medido_por_marcos")).toBe(false);
+    expect(() => reqBool(null, "medido_por_marcos")).toThrow();
+  });
+
+  it("consultas de rolagem e seções chegam intactas e só devolvem agregados", () => {
+    const window30 =
+      "_TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY)) AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))";
+    expect(Q_DWELL_PAGES).toContain(window30);
+    expect(Q_SCROLL_PAGES).toContain("AND event_name IN ('page_view', 'scroll', 'scroll_depth')");
+    expect(Q_SCROLL_PAGES).toContain("COUNTIF(marcos > 0) > 0 AS medido_por_marcos");
+    expect(Q_SECTIONS).toContain("AND event_name IN ('page_view', 'section_view')");
+    expect(Q_SECTIONS).toContain("APPROX_TOP_COUNT(nome, 1)[OFFSET(0)].value AS nome_secao");
+    for (const query of [Q_SCROLL_PAGES, Q_SECTIONS]) {
+      expect(query).toContain(
+        String.raw`REGEXP_REPLACE(REGEXP_EXTRACT(url, r'^https?://[^/?#]+(/[^?#]*)?'), r'/+$', '')`,
+      );
+      expect(query).toContain(window30);
+      expect(query).toContain("`investsmart-intelligence.analytics_352116736.events_*`");
+      expect(query).not.toContain("${");
       expect(query.trimStart().startsWith("WITH")).toBe(true);
       expect(query.slice(query.lastIndexOf("\nSELECT"))).not.toContain("user_pseudo_id");
       expect(query).not.toMatch(/spend|impression|clicks|cpc|cpl|cost/i);
