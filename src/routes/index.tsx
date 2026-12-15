@@ -1,6 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Compass, ListFilter, MapPinned, Database, TrendingUp, Megaphone } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  BarChart3,
+  Compass,
+  ListFilter,
+  MapPinned,
+  Database,
+  TrendingUp,
+  Megaphone,
+} from "lucide-react";
+import { Ga4Page, type Ga4State } from "@/components/Ga4Page";
+import { getGa4Overview } from "@/lib/ga4.functions";
 import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
 import { fetchCompetitorAdsFeed, isAdsFeedStale } from "@/lib/competitor-ads-feed";
 import { ExploreTrendsPage } from "@/components/ExploreTrendsPage";
@@ -36,7 +47,7 @@ export const Route = createFileRoute("/")({
   component: App,
 });
 
-type View = "explore" | "radar" | "ranking" | "compare" | "sources" | "ads";
+type View = "explore" | "radar" | "ranking" | "compare" | "sources" | "ads" | "ga4";
 const NAV: [View, string][] = [
   ["explore", "Mais buscados por UF"],
   ["radar", "Tendências por UF"],
@@ -44,6 +55,7 @@ const NAV: [View, string][] = [
   ["compare", "Comparar Estados"],
   ["sources", "Fontes e Metodologia"],
   ["ads", "Anúncios de concorrentes"],
+  ["ga4", "Site & LPs (GA4)"],
 ];
 
 const MOBILE_NAV = [
@@ -53,6 +65,7 @@ const MOBILE_NAV = [
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
   { value: "sources" as View, label: "Fontes", Icon: Database },
   { value: "ads" as View, label: "Concorrentes", Icon: Megaphone },
+  { value: "ga4" as View, label: "GA4", Icon: BarChart3 },
 ];
 
 function App() {
@@ -127,6 +140,45 @@ function App() {
     },
     [showToast],
   );
+  const [ga4St, setGa4St] = useState<Ga4State>({ result: null, error: null, loading: false });
+  const ga4InFlight = useRef(false);
+  const ga4Requested = useRef(false);
+  const fetchGa4 = useServerFn(getGa4Overview);
+  const loadGa4 = useCallback(
+    async (manual = false) => {
+      if (ga4InFlight.current) return;
+      ga4InFlight.current = true;
+      setGa4St((p) => ({ ...p, loading: true }));
+      try {
+        const result = await fetchGa4();
+        setGa4St((p) =>
+          // Uma releitura com falha mantém somente a última leitura real já exibida.
+          result.status === "error" && p.result?.status === "ok"
+            ? { ...p, error: result.message, loading: false }
+            : { result, error: null, loading: false },
+        );
+        if (manual)
+          showToast(
+            result.status === "ok"
+              ? "GA4 relido. O servidor reaproveita a mesma consulta por 15 minutos."
+              : "Leitura do GA4 conferida: ainda sem números para exibir.",
+          );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setGa4St((p) => ({ ...p, error: message, loading: false }));
+        if (manual) showToast("Falha ao ler o GA4.");
+      } finally {
+        ga4InFlight.current = false;
+      }
+    },
+    [fetchGa4, showToast],
+  );
+  useEffect(() => {
+    // Consulta o BigQuery só quando a aba é aberta pela primeira vez.
+    if (view !== "ga4" || ga4Requested.current) return;
+    ga4Requested.current = true;
+    void loadGa4();
+  }, [view, loadGa4]);
   useEffect(() => {
     void loadAds();
     const interval = setInterval(() => void loadAds(), POLL_MS);
@@ -185,6 +237,12 @@ function App() {
       "CONCORRENTES",
       "Anúncios ativos de XP, BTG, escritórios XP (Avel, Blue3, SVN), EQI, Porto e Ademicon, coletados semanalmente.",
     ],
+    ga4: [
+      "Google Analytics 4 · BigQuery",
+      "SITE &",
+      "LPs (GA4)",
+      "Números agregados do site investsmart.com.br e das landing pages nos últimos 30 dias.",
+    ],
   };
   const title = titles[view];
   const health = !feedSt.feed
@@ -206,6 +264,23 @@ function App() {
     : adsSt.loading
       ? "META AD LIBRARY · VERIFICANDO"
       : "META AD LIBRARY · INDISPONÍVEL";
+  const ga4Health = !ga4St.result
+    ? ga4St.error
+      ? "error"
+      : "loading"
+    : ga4St.result.status === "ok"
+      ? "ok"
+      : ga4St.result.status === "no_tables"
+        ? "stale"
+        : "error";
+  const ga4Label =
+    ga4Health === "ok"
+      ? "GA4 · BIGQUERY · LIDO"
+      : ga4Health === "stale"
+        ? "GA4 · AGUARDANDO TABELAS"
+        : ga4Health === "loading"
+          ? "GA4 · VERIFICANDO"
+          : "GA4 · INDISPONÍVEL";
   const healthLabel =
     health === "ok"
       ? "GOOGLE TRENDS · ATUALIZADO"
@@ -228,13 +303,17 @@ function App() {
           <strong>Central de Inteligência de Buscas</strong>
         </div>
         <div className="top-meta">
-          <span className={"env " + (view === "ads" ? adsHealth : health)}>
+          <span
+            className={"env " + (view === "ga4" ? ga4Health : view === "ads" ? adsHealth : health)}
+          >
             <i className="dot" aria-hidden="true" />
-            {view === "ads"
-              ? adsLabel
-              : view === "sources"
-                ? healthLabel
-                : "GOOGLE TRENDS · CONSULTA POR UF"}
+            {view === "ga4"
+              ? ga4Label
+              : view === "ads"
+                ? adsLabel
+                : view === "sources"
+                  ? healthLabel
+                  : "GOOGLE TRENDS · CONSULTA POR UF"}
           </span>
           <div className="user-badge" aria-hidden="true">
             IS
@@ -281,6 +360,7 @@ function App() {
               </div>
               <div className="head-tools">
                 {view === "ads" && <VerifyBtn st={adsSt} onClick={() => void loadAds(true)} />}
+                {view === "ga4" && <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />}
                 {(view === "explore" || view === "radar" || view === "sources") && (
                   <VerifyBtn
                     st={view !== "sources" ? { ...feedSt, loading: false, error: null } : feedSt}
@@ -327,6 +407,7 @@ function App() {
             )}
             {view === "sources" && <Sources feed={feedSt} ads={adsSt} />}
             {view === "ads" && <CompetitorAdsPage st={adsSt} onRetry={() => void loadAds(true)} />}
+            {view === "ga4" && <Ga4Page st={ga4St} onRetry={() => void loadGa4(true)} />}
           </section>
           <footer className="footer">
             <span>INVESTSMART · INTELIGÊNCIA DE BUSCAS</span>

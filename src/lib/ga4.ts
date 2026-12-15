@@ -1,0 +1,109 @@
+// Site & LPs (GA4): tipos e funções puras, seguras para o navegador.
+// Somente números agregados: nenhum identificador individual trafega por aqui.
+
+export const GA4_NO_TABLES_MESSAGE =
+  "O GA4 ainda não tem tabelas no BigQuery. A exportação diária foi ligada em 15/12/2026; os números aparecem quando chegar a primeira tabela.";
+export const GA4_NOT_CONFIGURED_MESSAGE = "Conexão com o BigQuery não configurada";
+export const GA4_WINDOW_DAYS = 30;
+export const GA4_CACHE_MS = 15 * 60 * 1000;
+
+export interface Ga4Totals {
+  usuarios: number;
+  sessoes: number;
+  pageViews: number;
+  leads: number;
+}
+export interface Ga4Day {
+  dia: string;
+  usuarios: number;
+  sessoes: number;
+  leads: number;
+}
+export interface Ga4Domain {
+  dominio: string;
+  usuarios: number;
+  sessoes: number;
+  pageViews: number;
+  engajamentoMedioSeg: number | null;
+  leads: number;
+}
+export interface Ga4Journey {
+  primeiroDominio: string | null;
+  tipoLead: string | null;
+  leads: number;
+  mediaDominios: number | null;
+}
+export interface Ga4Data {
+  totals: Ga4Totals;
+  days: Ga4Day[];
+  domains: Ga4Domain[];
+  journey: Ga4Journey[];
+  readAt: string;
+}
+export type Ga4Result =
+  | { status: "ok"; data: Ga4Data }
+  | { status: "not_configured" }
+  | { status: "no_tables" }
+  | { status: "error"; message: string };
+
+export interface BqResponse {
+  jobComplete?: boolean;
+  schema?: { fields?: { name: string }[] };
+  rows?: { f: { v: unknown }[] }[];
+}
+
+/** Converte a resposta do jobs.query em objetos {coluna: valor}; null continua null. */
+export function bqRows(response: BqResponse): Record<string, string | null>[] {
+  const fields = response.schema?.fields ?? [];
+  return (response.rows ?? []).map((row) => {
+    const out: Record<string, string | null> = {};
+    fields.forEach((field, index) => {
+      const value = row.f[index]?.v;
+      out[field.name] = value == null ? null : String(value);
+    });
+    return out;
+  });
+}
+
+/** Número obrigatório: valor ausente ou inválido derruba a leitura em vez de virar zero. */
+export function reqNum(value: string | null | undefined, column: string): number {
+  const n = value == null || value === "" ? NaN : Number(value);
+  if (!Number.isFinite(n))
+    throw new Error(`Resposta do BigQuery sem valor numérico em "${column}".`);
+  return n;
+}
+export function optNum(value: string | null | undefined): number | null {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Dataset ou tabelas events_* ainda inexistentes (exportação recém-ligada). */
+export function isMissingTablesError(httpStatus: number, message: string): boolean {
+  return (
+    httpStatus === 404 ||
+    /not found: (dataset|table)|does not match any table|was not found in location/i.test(message)
+  );
+}
+
+/** Data de hoje (AAAA-MM-DD) no fuso de São Paulo. */
+export function saoPauloToday(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/** 30 dias terminando ontem (a exportação é diária); dia sem linha no GA4 = 0 no gráfico. */
+export function fillDays(rows: Ga4Day[], today: string): Ga4Day[] {
+  const byDay = new Map(rows.map((row) => [row.dia, row]));
+  const base = new Date(today + "T00:00:00Z").getTime();
+  const out: Ga4Day[] = [];
+  for (let back = GA4_WINDOW_DAYS; back >= 1; back--) {
+    const dia = new Date(base - back * 86_400_000).toISOString().slice(0, 10);
+    out.push(byDay.get(dia) ?? { dia, usuarios: 0, sessoes: 0, leads: 0 });
+  }
+  return out;
+}

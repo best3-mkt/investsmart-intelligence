@@ -23,6 +23,7 @@ Central de inteligência financeira regional da InvestSmart com dados reais do G
 3. Comparar Estados: Quente / Morno / Frio ou Sem comparação por UF.
 4. Fontes e Metodologia: dados, limites e situação das integrações.
 5. Anúncios de concorrentes: anúncios ativos de concorrentes na Biblioteca de Anúncios da Meta (feed semanal `competitor-ads.json`), com ranking, temas, ofertas e lista filtrável; mostra volume e comportamento, não verba.
+6. Site & LPs (GA4): números agregados do site e das landing pages nos últimos 30 dias (usuários, sessões, páginas vistas, leads, domínios e jornada dos leads), lidos da exportação diária do GA4 no BigQuery por função de servidor, com a credencial `GCP_SERVICE_ACCOUNT_JSON` nos Secrets; sem dados individuais.
 
 ## Qualidade
 

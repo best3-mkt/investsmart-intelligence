@@ -1,0 +1,252 @@
+// Leitura do GA4 no BigQuery — roda somente no servidor. Apenas SELECT, apenas agregados.
+import {
+  type BqResponse,
+  type Ga4Data,
+  type Ga4Result,
+  GA4_CACHE_MS,
+  bqRows,
+  fillDays,
+  isMissingTablesError,
+  optNum,
+  reqNum,
+  saoPauloToday,
+} from "./ga4";
+
+const PROJECT = "investsmart-intelligence";
+const DATASET = "analytics_352116736";
+const LOCATION = "southamerica-east1";
+const SCOPE = "https://www.googleapis.com/auth/bigquery.readonly";
+// Trava de custo nativa do BigQuery: a consulta falha antes de rodar se passar de 1 GB.
+const MAX_BYTES_BILLED = "1073741824";
+
+const BASE = `
+WITH base AS (
+  SELECT
+    user_pseudo_id, event_name, event_timestamp,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id' LIMIT 1) AS sid,
+    NET.HOST((SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location' LIMIT 1)) AS dominio,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'engagement_time_msec' LIMIT 1) AS eng,
+    (SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'form_id' LIMIT 1) AS form_id,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type' LIMIT 1) AS lead_type
+  FROM \`${PROJECT}.${DATASET}.events_*\`
+  WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY))
+    AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))
+),
+e AS (
+  SELECT *,
+    (event_name = 'generate_lead' AND IFNULL(form_id, '') != '' AND IFNULL(lead_type, '') != 'teste') AS is_lead,
+    CONCAT(user_pseudo_id, '.', CAST(sid AS STRING)) AS sess
+  FROM base
+)`;
+
+const Q_TOTALS = `${BASE}
+SELECT COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes,
+  COUNTIF(event_name = 'page_view') AS page_views, COUNTIF(is_lead) AS leads
+FROM e`;
+
+const Q_DAYS = `${BASE}
+SELECT FORMAT_DATE('%Y-%m-%d', DATE(TIMESTAMP_MICROS(event_timestamp), 'America/Sao_Paulo')) AS dia,
+  COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes, COUNTIF(is_lead) AS leads
+FROM e GROUP BY dia ORDER BY dia`;
+
+const Q_DOMAINS = `${BASE}
+SELECT dominio, COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes,
+  COUNTIF(event_name = 'page_view') AS page_views,
+  ROUND(SAFE_DIVIDE(SUM(eng), COUNT(DISTINCT user_pseudo_id)) / 1000, 1) AS engajamento_seg,
+  COUNTIF(is_lead) AS leads
+FROM e WHERE dominio IS NOT NULL AND dominio != ''
+GROUP BY dominio ORDER BY usuarios DESC LIMIT 25`;
+
+const Q_JOURNEY = `${BASE},
+lead_users AS (
+  SELECT user_pseudo_id, MIN(event_timestamp) AS first_lead_ts,
+    ARRAY_AGG(lead_type ORDER BY event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS tipo
+  FROM e WHERE is_lead GROUP BY user_pseudo_id
+),
+j AS (
+  SELECT l.user_pseudo_id, l.tipo,
+    ARRAY_AGG(e.dominio IGNORE NULLS ORDER BY e.event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS primeiro_dominio,
+    COUNT(DISTINCT e.dominio) AS n_dominios
+  FROM lead_users l JOIN e ON e.user_pseudo_id = l.user_pseudo_id AND e.event_timestamp <= l.first_lead_ts
+  GROUP BY l.user_pseudo_id, l.tipo
+)
+SELECT primeiro_dominio, tipo AS tipo_lead, COUNT(*) AS leads, ROUND(AVG(n_dominios), 1) AS media_dominios
+FROM j GROUP BY primeiro_dominio, tipo_lead ORDER BY leads DESC LIMIT 50`;
+
+class MissingTables extends Error {}
+
+const b64url = (input: ArrayBuffer | string) => {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
+  let bin = "";
+  for (const byte of bytes) bin += String.fromCharCode(byte);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
+async function accessToken(clientEmail: string, privateKeyPem: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned =
+    b64url(JSON.stringify({ alg: "RS256", typ: "JWT" })) +
+    "." +
+    b64url(
+      JSON.stringify({
+        iss: clientEmail,
+        scope: SCOPE,
+        aud: "https://oauth2.googleapis.com/token",
+        iat: now,
+        exp: now + 3600,
+      }),
+    );
+  const der = Uint8Array.from(
+    atob(privateKeyPem.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "")),
+    (ch) => ch.charCodeAt(0),
+  );
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    der,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsigned),
+  );
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: unsigned + "." + b64url(signature),
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) {
+    console.error(`GA4/BigQuery OAuth falhou [${response.status}]: ${await response.text()}`);
+    throw new Error(`A conta de serviço não foi aceita pelo Google (HTTP ${response.status}).`);
+  }
+  const body = (await response.json()) as { access_token?: unknown };
+  if (typeof body.access_token !== "string") throw new Error("O Google não devolveu um token.");
+  return body.access_token;
+}
+
+async function runQuery(token: string, query: string): Promise<Record<string, string | null>[]> {
+  const response = await fetch(
+    `https://bigquery.googleapis.com/bigquery/v2/projects/${PROJECT}/queries`,
+    {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({
+        query,
+        useLegacySql: false,
+        location: LOCATION,
+        maximumBytesBilled: MAX_BYTES_BILLED,
+        timeoutMs: 30_000,
+        maxResults: 100,
+      }),
+      signal: AbortSignal.timeout(40_000),
+    },
+  );
+  if (!response.ok) {
+    const text = await response.text();
+    let message = text;
+    try {
+      message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? text;
+    } catch {
+      // corpo não é JSON; usa o texto bruto
+    }
+    if (isMissingTablesError(response.status, message)) throw new MissingTables(message);
+    console.error(`GA4/BigQuery consulta falhou [${response.status}]: ${text}`);
+    throw new Error(`O BigQuery recusou a consulta (HTTP ${response.status}).`);
+  }
+  const body = (await response.json()) as BqResponse;
+  if (body.jobComplete === false) throw new Error("A consulta ao BigQuery não terminou a tempo.");
+  return bqRows(body);
+}
+
+// Uma única entrada pequena de agregados, reaproveitada por 15 minutos na mesma instância.
+let cached: { at: number; data: Ga4Data } | null = null;
+
+export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result> {
+  if (!rawSecret?.trim()) return { status: "not_configured" };
+  if (cached && Date.now() - cached.at < GA4_CACHE_MS) return { status: "ok", data: cached.data };
+  let clientEmail: string;
+  let privateKey: string;
+  try {
+    const parsed = JSON.parse(rawSecret) as { client_email?: unknown; private_key?: unknown };
+    if (typeof parsed.client_email !== "string" || typeof parsed.private_key !== "string")
+      throw new Error("campos ausentes");
+    clientEmail = parsed.client_email;
+    privateKey = parsed.private_key;
+  } catch {
+    return {
+      status: "error",
+      message: "O segredo GCP_SERVICE_ACCOUNT_JSON não é um JSON de conta de serviço válido.",
+    };
+  }
+  try {
+    const token = await accessToken(clientEmail, privateKey);
+    const [totals, days, domains, journey] = await Promise.all([
+      runQuery(token, Q_TOTALS),
+      runQuery(token, Q_DAYS),
+      runQuery(token, Q_DOMAINS),
+      runQuery(token, Q_JOURNEY),
+    ]);
+    const t = totals[0];
+    if (!t) throw new Error("O BigQuery não devolveu os totais.");
+    const now = new Date();
+    const data: Ga4Data = {
+      totals: {
+        usuarios: reqNum(t["usuarios"], "usuarios"),
+        sessoes: reqNum(t["sessoes"], "sessoes"),
+        pageViews: reqNum(t["page_views"], "page_views"),
+        leads: reqNum(t["leads"], "leads"),
+      },
+      days: fillDays(
+        days.flatMap((row) =>
+          row["dia"]
+            ? [
+                {
+                  dia: row["dia"],
+                  usuarios: reqNum(row["usuarios"], "usuarios"),
+                  sessoes: reqNum(row["sessoes"], "sessoes"),
+                  leads: reqNum(row["leads"], "leads"),
+                },
+              ]
+            : [],
+        ),
+        saoPauloToday(now),
+      ),
+      domains: domains.flatMap((row) =>
+        row["dominio"]
+          ? [
+              {
+                dominio: row["dominio"],
+                usuarios: reqNum(row["usuarios"], "usuarios"),
+                sessoes: reqNum(row["sessoes"], "sessoes"),
+                pageViews: reqNum(row["page_views"], "page_views"),
+                engajamentoMedioSeg: optNum(row["engajamento_seg"]),
+                leads: reqNum(row["leads"], "leads"),
+              },
+            ]
+          : [],
+      ),
+      journey: journey.map((row) => ({
+        primeiroDominio: row["primeiro_dominio"] ?? null,
+        tipoLead: row["tipo_lead"] ?? null,
+        leads: reqNum(row["leads"], "leads"),
+        mediaDominios: optNum(row["media_dominios"]),
+      })),
+      readAt: now.toISOString(),
+    };
+    cached = { at: Date.now(), data };
+    return { status: "ok", data };
+  } catch (error) {
+    if (error instanceof MissingTables) return { status: "no_tables" };
+    console.error(error);
+    return {
+      status: "error",
+      message: error instanceof Error ? error.message : "Falha na leitura do BigQuery.",
+    };
+  }
+}
