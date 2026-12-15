@@ -7,12 +7,14 @@ import {
   campaignLabel,
   originByChannel,
   fillDays,
+  fmtDuration,
+  sortDwellPages,
   isMissingTablesError,
   optNum,
   reqNum,
   saoPauloToday,
 } from "@/lib/ga4";
-import { Q_ORIGIN, readGa4 } from "@/lib/ga4.server";
+import { Q_DWELL_DOMAINS, Q_DWELL_PAGES, Q_ORIGIN, readGa4 } from "@/lib/ga4.server";
 
 describe("GA4 / BigQuery", () => {
   it("sem segredo configurado devolve 'não configurada', sem números", async () => {
@@ -101,6 +103,40 @@ describe("GA4 / BigQuery", () => {
     const finalSelect = Q_ORIGIN.slice(Q_ORIGIN.lastIndexOf("\nSELECT"));
     expect(finalSelect).not.toContain("user_pseudo_id");
     expect(Q_ORIGIN.trimStart().startsWith("WITH")).toBe(true);
+  });
+
+  it("tempo de permanência: formata segundos e ordena páginas", () => {
+    expect(fmtDuration(42)).toBe("42 s");
+    expect(fmtDuration(85)).toBe("1 min 25 s");
+    expect(fmtDuration(120)).toBe("2 min");
+    expect(fmtDuration(59.6)).toBe("1 min");
+    expect(fmtDuration(0)).toBe("0 s");
+    expect(fmtDuration(null)).toBe("Sem dados");
+    const page = (pagina: string, sessoes: number, tempoMedianoSeg: number | null) => ({
+      dominio: "investsmart.com.br",
+      pagina,
+      sessoes,
+      tempoMedioSeg: null,
+      tempoMedianoSeg,
+      pctMenos10s: null,
+      pctMais1min: null,
+    });
+    const rows = [page("/a", 10, 5), page("/b", 30, null), page("/c", 20, 90)];
+    expect(sortDwellPages(rows, "visitas").map((r) => r.pagina)).toEqual(["/b", "/c", "/a"]);
+    expect(sortDwellPages(rows, "mediano").map((r) => r.pagina)).toEqual(["/c", "/a", "/b"]);
+  });
+
+  it("consultas de permanência chegam intactas e só devolvem agregados", () => {
+    expect(Q_DWELL_PAGES).toContain(
+      String.raw`REGEXP_REPLACE(REGEXP_EXTRACT(url, r'^https?://[^/?#]+(/[^?#]*)?'), r'/+$', '')`,
+    );
+    expect(Q_DWELL_PAGES).toContain("HAVING sessoes >= 5");
+    for (const query of [Q_DWELL_DOMAINS, Q_DWELL_PAGES]) {
+      expect(query).toContain("`investsmart-intelligence.analytics_352116736.events_*`");
+      expect(query.trimStart().startsWith("WITH")).toBe(true);
+      expect(query.slice(query.lastIndexOf("\nSELECT"))).not.toContain("user_pseudo_id");
+      expect(query).not.toMatch(/spend|impression|clicks|cpc|cpl|cost/i);
+    }
   });
 
   it("usa o dia de São Paulo e cache de 15 minutos", () => {

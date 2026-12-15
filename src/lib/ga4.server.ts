@@ -127,6 +127,61 @@ GROUP BY 1, 2, 3
 ORDER BY leads DESC
 LIMIT 50`;
 
+// Tempo de permanência: tempo ativo (engagement_time_msec) por visita, por domínio e por página.
+const DWELL_EV = String.raw`
+WITH ev AS (
+  SELECT user_pseudo_id, event_name,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS sessao,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location') AS url,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'engagement_time_msec') AS eng
+  FROM ${EVENTS}
+  WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY)) AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))
+),`;
+export const Q_DWELL_DOMAINS = String.raw`${DWELL_EV}
+dominio_sessao AS (
+  SELECT NET.HOST(url) AS dominio,
+    CONCAT(user_pseudo_id, '.', CAST(sessao AS STRING)) AS sess,
+    SUM(IFNULL(eng, 0)) / 1000 AS seg,
+    COUNTIF(event_name = 'page_view') AS paginas
+  FROM ev
+  WHERE url IS NOT NULL AND sessao IS NOT NULL
+  GROUP BY 1, 2
+)
+SELECT dominio,
+  COUNT(*) AS sessoes,
+  ROUND(AVG(seg), 1) AS tempo_medio_seg,
+  ROUND(APPROX_QUANTILES(seg, 100)[OFFSET(50)], 1) AS tempo_mediano_seg,
+  ROUND(AVG(paginas), 1) AS paginas_por_sessao,
+  ROUND(100 * COUNTIF(seg < 10) / COUNT(*), 1) AS pct_menos_10s,
+  ROUND(100 * COUNTIF(seg >= 60) / COUNT(*), 1) AS pct_mais_1min
+FROM dominio_sessao
+WHERE dominio IS NOT NULL
+GROUP BY dominio
+ORDER BY sessoes DESC
+LIMIT 25`;
+export const Q_DWELL_PAGES = String.raw`${DWELL_EV}
+pagina_sessao AS (
+  SELECT NET.HOST(url) AS dominio,
+    IFNULL(NULLIF(REGEXP_REPLACE(REGEXP_EXTRACT(url, r'^https?://[^/?#]+(/[^?#]*)?'), r'/+$', ''), ''), '/') AS pagina,
+    CONCAT(user_pseudo_id, '.', CAST(sessao AS STRING)) AS sess,
+    SUM(IFNULL(eng, 0)) / 1000 AS seg
+  FROM ev
+  WHERE url IS NOT NULL AND sessao IS NOT NULL
+  GROUP BY 1, 2, 3
+)
+SELECT dominio, pagina,
+  COUNT(*) AS sessoes,
+  ROUND(AVG(seg), 1) AS tempo_medio_seg,
+  ROUND(APPROX_QUANTILES(seg, 100)[OFFSET(50)], 1) AS tempo_mediano_seg,
+  ROUND(100 * COUNTIF(seg < 10) / COUNT(*), 1) AS pct_menos_10s,
+  ROUND(100 * COUNTIF(seg >= 60) / COUNT(*), 1) AS pct_mais_1min
+FROM pagina_sessao
+WHERE dominio IS NOT NULL
+GROUP BY dominio, pagina
+HAVING sessoes >= 5
+ORDER BY sessoes DESC
+LIMIT 50`;
+
 class MissingTables extends Error {}
 class AmbiguousAccess extends Error {}
 
@@ -267,12 +322,17 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
   try {
     token = await accessToken(clientEmail, privateKey);
     const bearer = token;
-    const [totals, days, domains, journey, origins] = await Promise.all([
+    // Dois lotes: o servidor aceita no máximo 6 chamadas externas simultâneas.
+    const [totals, days, domains, journey] = await Promise.all([
       runQuery(bearer, Q_TOTALS),
       runQuery(bearer, Q_DAYS),
       runQuery(bearer, Q_DOMAINS),
       runQuery(bearer, Q_JOURNEY),
+    ]);
+    const [origins, dwellDomains, dwellPages] = await Promise.all([
       runQuery(bearer, Q_ORIGIN),
+      runQuery(bearer, Q_DWELL_DOMAINS),
+      runQuery(bearer, Q_DWELL_PAGES),
     ]);
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
@@ -332,6 +392,36 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
           leads: reqNum(row["leads"], "leads"),
         };
       }),
+      dwellDomains: dwellDomains.flatMap((row) =>
+        row["dominio"]
+          ? [
+              {
+                dominio: row["dominio"],
+                sessoes: reqNum(row["sessoes"], "sessoes"),
+                tempoMedioSeg: optNum(row["tempo_medio_seg"]),
+                tempoMedianoSeg: optNum(row["tempo_mediano_seg"]),
+                paginasPorSessao: optNum(row["paginas_por_sessao"]),
+                pctMenos10s: optNum(row["pct_menos_10s"]),
+                pctMais1min: optNum(row["pct_mais_1min"]),
+              },
+            ]
+          : [],
+      ),
+      dwellPages: dwellPages.flatMap((row) =>
+        row["dominio"] && row["pagina"]
+          ? [
+              {
+                dominio: row["dominio"],
+                pagina: row["pagina"],
+                sessoes: reqNum(row["sessoes"], "sessoes"),
+                tempoMedioSeg: optNum(row["tempo_medio_seg"]),
+                tempoMedianoSeg: optNum(row["tempo_mediano_seg"]),
+                pctMenos10s: optNum(row["pct_menos_10s"]),
+                pctMais1min: optNum(row["pct_mais_1min"]),
+              },
+            ]
+          : [],
+      ),
       readAt: now.toISOString(),
     };
     cached = { at: Date.now(), data };

@@ -1,15 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  BarChart3,
-  Compass,
-  ListFilter,
-  MapPinned,
-  Database,
-  TrendingUp,
-  Megaphone,
-} from "lucide-react";
+import { BarChart3, Compass, ListFilter, MapPinned, TrendingUp, Megaphone } from "lucide-react";
 import { Ga4Page, type Ga4State } from "@/components/Ga4Page";
 import { getGa4Overview } from "@/lib/ga4.functions";
 import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
@@ -19,11 +11,11 @@ import { AppSplash } from "@/components/AppSplash";
 import { StateRadar } from "@/components/StateRadar";
 import logo from "@/assets/investsmart-logo.png.asset.json";
 import { Button } from "@/components/ui/button";
-import { RealNotice, type FeedState } from "@/components/RealTrends";
+import type { FeedState } from "@/components/RealTrends";
 import { FinancialTermsPage } from "@/components/FinancialTermsPage";
 import { CompareStatesPage } from "@/components/CompareStatesPage";
 import "@/styles/finance-pages.css";
-import { POLL_MS, feedAgeDays, fetchFeed, fmtDateTime, isStale } from "@/lib/trends-feed";
+import { POLL_MS, fetchFeed, isStale } from "@/lib/trends-feed";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -47,13 +39,12 @@ export const Route = createFileRoute("/")({
   component: App,
 });
 
-type View = "explore" | "radar" | "ranking" | "compare" | "sources" | "ads" | "ga4";
+type View = "explore" | "radar" | "ranking" | "compare" | "ads" | "ga4";
 const NAV: [View, string][] = [
   ["explore", "Mais buscados por UF"],
   ["radar", "Tendências por UF"],
   ["ranking", "Termos financeiros"],
   ["compare", "Comparar Estados"],
-  ["sources", "Fontes e Metodologia"],
   ["ads", "Anúncios de concorrentes"],
   ["ga4", "Site & LPs (GA4)"],
 ];
@@ -63,7 +54,6 @@ const MOBILE_NAV = [
   { value: "radar" as View, label: "Radar", Icon: Compass },
   { value: "ranking" as View, label: "Termos", Icon: ListFilter },
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
-  { value: "sources" as View, label: "Fontes", Icon: Database },
   { value: "ads" as View, label: "Concorrentes", Icon: Megaphone },
   { value: "ga4" as View, label: "GA4", Icon: BarChart3 },
 ];
@@ -89,33 +79,26 @@ function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3800);
   }, []);
-  const loadFeed = useCallback(
-    async (manual = false) => {
-      if (inFlight.current) return;
-      inFlight.current = true;
-      setFeedSt((previous) => ({ ...previous, loading: true }));
-      try {
-        const feed = await fetchFeed();
-        const readAt = new Intl.DateTimeFormat("pt-BR", {
-          dateStyle: "short",
-          timeStyle: "short",
-        }).format(new Date());
-        setFeedSt({ feed, error: null, readAt, loading: false });
-        if (manual)
-          showToast(
-            `Feed relido: ${feed.records.length} registros${isStale(feed) ? " · dados desatualizados" : ""}. Nenhuma nova consulta ao Google foi feita.`,
-          );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        // A failed reread can retain only the last successfully fetched real feed.
-        setFeedSt((previous) => ({ ...previous, error: message, loading: false }));
-        if (manual) showToast("Falha ao reler o feed: " + message);
-      } finally {
-        inFlight.current = false;
-      }
-    },
-    [showToast],
-  );
+  // O feed nacional continua lido só para o indicador de saúde do cabeçalho.
+  const loadFeed = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setFeedSt((previous) => ({ ...previous, loading: true }));
+    try {
+      const feed = await fetchFeed();
+      const readAt = new Intl.DateTimeFormat("pt-BR", {
+        dateStyle: "short",
+        timeStyle: "short",
+      }).format(new Date());
+      setFeedSt({ feed, error: null, readAt, loading: false });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A failed reread can retain only the last successfully fetched real feed.
+      setFeedSt((previous) => ({ ...previous, error: message, loading: false }));
+    } finally {
+      inFlight.current = false;
+    }
+  }, []);
   const [adsSt, setAdsSt] = useState<AdsFeedState>({ feed: null, error: null, loading: true });
   const adsInFlight = useRef(false);
   const loadAds = useCallback(
@@ -225,12 +208,6 @@ function App() {
       "ESTADOS",
       "Descubra quais assuntos aparecem em duas ou três UFs, sem estimar demanda.",
     ],
-    sources: [
-      "Fontes de dados",
-      "GOOGLE INTELLIGENCE",
-      "SEM COMPLEXIDADE",
-      "Dados reais com relevância financeira validada. Sem volume estimado, sem dados simulados.",
-    ],
     ads: [
       "Biblioteca de Anúncios da Meta · Brasil",
       "ANÚNCIOS DE",
@@ -281,14 +258,6 @@ function App() {
         : ga4Health === "loading"
           ? "GA4 · VERIFICANDO"
           : "GA4 · INDISPONÍVEL";
-  const healthLabel =
-    health === "ok"
-      ? "GOOGLE TRENDS · ATUALIZADO"
-      : health === "stale"
-        ? "GOOGLE TRENDS · DESATUALIZADO"
-        : health === "loading"
-          ? "VERIFICANDO DADOS"
-          : "DADOS INDISPONÍVEIS";
 
   return (
     <>
@@ -311,9 +280,7 @@ function App() {
               ? ga4Label
               : view === "ads"
                 ? adsLabel
-                : view === "sources"
-                  ? healthLabel
-                  : "GOOGLE TRENDS · CONSULTA POR UF"}
+                : "GOOGLE TRENDS · CONSULTA POR UF"}
           </span>
           <div className="user-badge" aria-hidden="true">
             IS
@@ -344,8 +311,7 @@ function App() {
           <div className="side-foot">
             <strong>Inteligência regional</strong>
             <br />
-            Tendências financeiras consultadas por UF no Google Trends. A fonte nacional do BigQuery
-            permanece identificada na metodologia.
+            Tendências financeiras consultadas por UF no Google Trends.
           </div>
         </aside>
         <main className="main" id="conteudo-principal" tabIndex={-1}>
@@ -361,28 +327,22 @@ function App() {
               <div className="head-tools">
                 {view === "ads" && <VerifyBtn st={adsSt} onClick={() => void loadAds(true)} />}
                 {view === "ga4" && <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />}
-                {(view === "explore" || view === "radar" || view === "sources") && (
+                {(view === "explore" || view === "radar") && (
                   <VerifyBtn
-                    st={view !== "sources" ? { ...feedSt, loading: false, error: null } : feedSt}
+                    st={{ loading: false, error: null }}
                     onClick={() => {
                       if (view === "explore") {
                         setExploreRefreshVersion((value) => value + 1);
                         showToast("Relendo o feed Explore publicado.");
-                      } else if (view === "radar") {
+                      } else {
                         setStateRefreshVersion((value) => value + 1);
                         showToast("Reconsultando o feed estadual publicado.");
-                      } else {
-                        void loadFeed(true);
                       }
                     }}
                   />
                 )}
               </div>
             </div>
-            {view === "sources" && <RealNotice st={feedSt} />}
-            {view === "sources" && !feedSt.feed && (
-              <FeedEmptyState st={feedSt} onRetry={() => void loadFeed(true)} />
-            )}
             {view === "explore" && (
               <ExploreTrendsPage
                 focusUF={focusUF}
@@ -405,7 +365,6 @@ function App() {
             {view === "compare" && (
               <CompareStatesPage focusTerm={crossViewTerm} onExploreTerm={openTermDetails} />
             )}
-            {view === "sources" && <Sources feed={feedSt} ads={adsSt} />}
             {view === "ads" && <CompetitorAdsPage st={adsSt} onRetry={() => void loadAds(true)} />}
             {view === "ga4" && <Ga4Page st={ga4St} onRetry={() => void loadGa4(true)} />}
           </section>
@@ -457,170 +416,5 @@ function VerifyBtn({
       </span>
       {st.error ? "Tentar novamente" : st.loading ? "Verificando..." : "Verificar atualizações"}
     </Button>
-  );
-}
-
-function FeedEmptyState({ st, onRetry }: { st: FeedState; onRetry: () => void }) {
-  const failed = !st.loading && Boolean(st.error);
-  return (
-    <section className={"system-state " + (failed ? "error" : "loading")} aria-live="polite">
-      <div className="system-state-icon" aria-hidden="true">
-        {failed ? "!" : "↻"}
-      </div>
-      <div>
-        <strong>
-          {failed ? "Não foi possível carregar os dados" : "Carregando inteligência regional"}
-        </strong>
-        <p>
-          {failed
-            ? "A plataforma não substitui falhas por dados simulados. Tente novamente; a leitura possui origem redundante."
-            : "Estamos validando o feed público e a integridade dos registros antes de exibir os indicadores."}
-        </p>
-      </div>
-      {failed && (
-        <Button type="button" className="btn" onClick={onRetry}>
-          Tentar novamente
-        </Button>
-      )}
-    </section>
-  );
-}
-
-function Sources({ feed, ads }: { feed: FeedState; ads: AdsFeedState }) {
-  const items: [string, string, string, string, string][] = [
-    [
-      "EX",
-      "Google Trends Explore por estado",
-      "CATEGORIA FINANÇAS · 7 DIAS · POR UF",
-      "ok",
-      "Mais buscados por UF consulta o Google Trends Explore na categoria Finanças (id 7) para cada UF (geo=BR-UF), sem palavra-chave de entrada. Mostra os termos Top (índice 0–100 dentro da UF) e Em alta (crescimento frente ao período anterior), e compara entre estados os termos presentes em mais UFs. Fonte pública não oficial, coletada duas vezes ao dia; sem dado não equivale a zero.",
-    ],
-    [
-      "UF",
-      "Google Trends por estado",
-      "TRENDING NOW · 7 DIAS · POR UF",
-      "ok",
-      "Radar, Termos financeiros e Comparar Estados usam consultas geográficas independentes (geo=BR-UF) à página pública Trending Now, na janela de sete dias. A categoria Negócios e Finanças é validada com regras de pertinência. Falta de termo não é substituída por destaques nacionais.",
-    ],
-    [
-      "ADS",
-      "Google Ads API",
-      "EXPLORER · NÃO CONECTADO",
-      "warn",
-      "A conta Google Ads ainda precisa de autorização OAuth para leitura de dados. O nível Explorer não libera KeywordPlanIdeaService; o nível Basic é necessário para ideias e planejamento de palavras-chave.",
-    ],
-    [
-      "TR",
-      "Google Trends API",
-      "ALPHA PENDENTE",
-      "warn",
-      "Aprovação Alpha pendente. Esta API não é utilizada para carregar os dados públicos da plataforma.",
-    ],
-    [
-      "FD",
-      "Destaques nacionais do BigQuery",
-      feed.feed
-        ? isStale(feed.feed)
-          ? "LIDO · DESATUALIZADO"
-          : "LIDO · ATUAL"
-        : feed.loading
-          ? "VERIFICANDO"
-          : "FALHA NA LEITURA",
-      feed.feed && !isStale(feed.feed) ? "ok" : "warn",
-      feed.feed
-        ? `Leitura redundante sem credenciais (${feed.feed.origin ?? "origem não identificada"}). ${feed.feed.records.length} registros · ${feed.feed.terms.length} termos · ${new Set(feed.feed.records.map((r) => r.uf)).size} UFs. Extração: ${feed.feed.generatedAt ? fmtDateTime(feed.feed.generatedAt) : "não informada"} · idade da fonte: ${feedAgeDays(feed.feed) ?? "?"} dias. ${feed.feed.isStaticSample ? "AMOSTRA ESTÁTICA; coleta automatizada ainda não validada." : "Dados reais do feed; atualização automática da coleta deve ser validada separadamente."}`
-        : "O feed público não pôde ser lido. Nenhum dado fictício é exibido em substituição.",
-    ],
-    [
-      "MA",
-      "Biblioteca de Anúncios da Meta",
-      ads.feed
-        ? isAdsFeedStale(ads.feed)
-          ? "LIDO · DESATUALIZADO"
-          : "LIDO · ATUAL"
-        : ads.loading
-          ? "VERIFICANDO"
-          : "FALHA NA LEITURA",
-      ads.feed && !isAdsFeedStale(ads.feed) ? "ok" : "warn",
-      ads.feed
-        ? `Feed público semanal, sem credenciais (${ads.feed.origin ?? "origem não identificada"}). Coleta: ${fmtDateTime(ads.feed.dataColeta)} · ${ads.feed.concorrentes.filter((c) => c.coletado).length} de ${ads.feed.concorrentes.length} concorrentes coletados · ${ads.feed.anuncios.length} anúncios. A Meta não divulga investimento nem impressões de anúncios comerciais no Brasil.`
-        : "O feed de anúncios não pôde ser lido. Nenhum dado fictício é exibido em substituição.",
-    ],
-  ];
-  return (
-    <>
-      <div className="notice">
-        <span>
-          <strong>Segurança:</strong> o navegador lê os feeds estaduais e nacionais publicados no
-          GitHub Pages, sem credenciais Google e sem consultas diretas ao BigQuery ou às APIs Google
-          Ads e Google Trends.
-        </span>
-        <span className="flag">SOMENTE LEITURA</span>
-      </div>
-      <div className="method-grid">
-        {items.map(([icon, name, label, tone, description]) => (
-          <article className="card method" key={name}>
-            <span className="method-ic">{icon}</span>
-            <h3>{name}</h3>
-            <span className={"status-pill " + tone}>{label}</span>
-            <p>{description}</p>
-          </article>
-        ))}
-      </div>
-      <div className="method-grid" style={{ marginTop: 12 }}>
-        <article className="card method">
-          <span className="method-ic">FD</span>
-          <h3>Termos descobertos por UF</h3>
-          <p>
-            Radar, Termos financeiros e Comparar Estados usam o Trending Now por localização e
-            mostram somente expressões identificadas no recorte. Um termo repetido entre UFs pode
-            ser legítimo. Nenhum número apresentado representa volume absoluto de buscas.
-          </p>
-        </article>
-        <article className="card method">
-          <span className="method-ic">TR</span>
-          <h3>Comparabilidade e cobertura</h3>
-          <p>
-            A matriz compara a presença de termos nas UFs selecionadas, não a quantidade de
-            pesquisas. A fonte de sete dias não apresenta todas as buscas. O BigQuery nacional é uma
-            fonte distinta e não preenche lacunas nas consultas estaduais.
-          </p>
-        </article>
-        <article className="card method">
-          <span className="method-ic">↻</span>
-          <h3>Verificação do feed</h3>
-          <p>
-            O navegador relê o feed estadual ao abrir o módulo, a cada 30 minutos e pela atualização
-            manual. Dados estaduais com mais de 12 horas são sinalizados. A atualização de tela não
-            executa nova coleta no Google.
-          </p>
-        </article>
-        <article className="card method">
-          <span className="method-ic">FD</span>
-          <h3>Falhas de leitura</h3>
-          <p>
-            Não há substituição por dados simulados. Se a primeira leitura falhar, os indicadores
-            permanecem indisponíveis. Se uma releitura falhar, a última leitura real permanece
-            identificada com seu horário e o aviso de falha.
-          </p>
-        </article>
-      </div>
-      <article className="card flow">
-        <div className="flow-box">
-          <strong>Extração validada</strong>
-          <small>Trending Now por UF + BigQuery nacional</small>
-        </div>
-        <span className="arrow">→</span>
-        <div className="flow-box">
-          <strong>Feed público</strong>
-          <small>GitHub Pages</small>
-        </div>
-        <span className="arrow">→</span>
-        <div className="flow-box">
-          <strong>Radar interativo</strong>
-          <small>Exploração e comparação de termos reais por UF</small>
-        </div>
-      </article>
-    </>
   );
 }

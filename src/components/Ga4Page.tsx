@@ -6,7 +6,10 @@ import {
   type Ga4Result,
   GA4_NOT_CONFIGURED_MESSAGE,
   GA4_NO_TABLES_MESSAGE,
+  type DwellPageSort,
   campaignLabel,
+  fmtDuration,
+  sortDwellPages,
   originByChannel,
 } from "@/lib/ga4";
 import { fmtDateTime } from "@/lib/trends-feed";
@@ -45,6 +48,19 @@ const TIP = {
     "Como a pessoa chegou pela primeira vez nos 30 dias antes de virar lead (ex.: anúncio do Meta, anúncio do Google, busca, direto).",
   canalConverteu: "Como a pessoa chegou na visita em que enviou o formulário.",
   campanha: "Nome da campanha na UTM do link (utm_campaign), quando existe.",
+  permanencia:
+    "Tempo com a página aberta e em primeiro plano (aba ativa), medido pelo GA4. Aba em segundo plano não conta. Só inclui quem aceitou cookies.",
+  visitas: "Sessões que passaram por esse endereço ou página.",
+  tempoMedio:
+    "Média de tempo ativo por visita. Poucas visitas muito longas puxam a média para cima.",
+  tempoMediano:
+    "Metade das visitas ficou menos que isso e metade ficou mais. É o número mais confiável para comparar páginas.",
+  paginasVisita: "Quantas páginas, em média, a pessoa abriu nesse endereço durante a visita.",
+  menos10s:
+    "Percentual de visitas que saíram quase imediatamente: sinal de página que não prendeu a atenção.",
+  mais1min: "Percentual de visitas com pelo menos 1 minuto de atenção: sinal de leitura real.",
+  pagina:
+    "Caminho da página, sem os parâmetros do link (UTM, gclid, fbclid). Só aparecem páginas com 5 ou mais visitas.",
 } as const;
 
 /** Ícone de explicação: abre ao passar o mouse, ao receber foco e ao tocar. */
@@ -165,7 +181,12 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
 }
 
 function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
-  const { totals, days, domains, journey, origins } = data;
+  const { totals, days, domains, journey, origins, dwellDomains, dwellPages } = data;
+  const [pageSort, setPageSort] = useState<DwellPageSort>("visitas");
+  const sortedPages = sortDwellPages(dwellPages, pageSort);
+  const medians = dwellDomains.filter((d) => d.tempoMedianoSeg != null);
+  const maxMedian = Math.max(1, ...medians.map((d) => d.tempoMedianoSeg ?? 0));
+  const pct = (n: number | null) => (n == null ? "Sem dados" : `${nf1.format(n)}%`);
   const channels = originByChannel(origins);
   const maxChannel = Math.max(1, ...channels.map((c) => c.leads));
   const max = Math.max(1, ...days.map((d) => d.usuarios));
@@ -203,6 +224,141 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           </div>
         ))}
       </div>
+
+      <article className="card ads-block">
+        <div className="card-head">
+          <div>
+            <div className="card-title ga4-th">
+              Tempo de permanência
+              <Info label="Tempo de permanência" text={TIP.permanencia} />
+            </div>
+            <div className="card-sub">
+              Quanto tempo as pessoas ficam, por visita, no site e em cada landing page.
+            </div>
+          </div>
+          <span className="tag">30 DIAS</span>
+        </div>
+        {medians.length > 0 && (
+          <div className="ga4-hbars">
+            <div className="ga4-hbars-title ga4-th">
+              Tempo mediano por visita
+              <Info label="Tempo mediano por visita" text={TIP.tempoMediano} />
+            </div>
+            {medians.map((d) => (
+              <div className="ga4-hbar" key={d.dominio}>
+                <span className="ga4-hbar-name" title={d.dominio}>
+                  {d.dominio}
+                </span>
+                <span className="ga4-hbar-track" aria-hidden="true">
+                  <i style={{ width: `${((d.tempoMedianoSeg ?? 0) / maxMedian) * 100}%` }} />
+                </span>
+                <strong>{fmtDuration(d.tempoMedianoSeg)}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="table-container ads-scroll">
+          <table>
+            <thead>
+              <tr>
+                <Th label="Domínio" tip={TIP.dominio} />
+                <Th label="Visitas" tip={TIP.visitas} />
+                <Th label="Tempo médio" tip={TIP.tempoMedio} />
+                <Th label="Tempo mediano" tip={TIP.tempoMediano} />
+                <Th label="Páginas por visita" tip={TIP.paginasVisita} />
+                <Th label="Saíram em menos de 10 s (%)" tip={TIP.menos10s} />
+                <Th label="Ficaram 1 min ou mais (%)" tip={TIP.mais1min} />
+              </tr>
+            </thead>
+            <tbody>
+              {dwellDomains.length === 0 && (
+                <tr>
+                  <td className="empty" colSpan={7}>
+                    Sem visitas registradas no período.
+                  </td>
+                </tr>
+              )}
+              {dwellDomains.map((d) => (
+                <tr key={d.dominio}>
+                  <td data-label="Domínio">
+                    <strong>{d.dominio}</strong>
+                  </td>
+                  <td data-label="Visitas">{nf.format(d.sessoes)}</td>
+                  <td data-label="Tempo médio">{fmtDuration(d.tempoMedioSeg)}</td>
+                  <td data-label="Tempo mediano">{fmtDuration(d.tempoMedianoSeg)}</td>
+                  <td data-label="Páginas por visita">
+                    {d.paginasPorSessao == null ? "Sem dados" : nf1.format(d.paginasPorSessao)}
+                  </td>
+                  <td data-label="Menos de 10 s (%)">{pct(d.pctMenos10s)}</td>
+                  <td data-label="1 min ou mais (%)">{pct(d.pctMais1min)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="ga4-subhead">
+          <div className="ga4-hbars-title ga4-th">
+            Por página
+            <Info label="Por página" text={TIP.pagina} />
+          </div>
+          <div className="ga4-sort" role="group" aria-label="Ordenar páginas por">
+            <span>Ordenar por</span>
+            <button
+              type="button"
+              aria-pressed={pageSort === "visitas"}
+              onClick={() => setPageSort("visitas")}
+            >
+              Visitas
+            </button>
+            <button
+              type="button"
+              aria-pressed={pageSort === "mediano"}
+              onClick={() => setPageSort("mediano")}
+            >
+              Tempo mediano
+            </button>
+          </div>
+        </div>
+        <div className="table-container ads-scroll">
+          <table>
+            <thead>
+              <tr>
+                <Th label="Domínio" tip={TIP.dominio} />
+                <Th label="Página" tip={TIP.pagina} />
+                <Th label="Visitas" tip={TIP.visitas} />
+                <Th label="Tempo médio" tip={TIP.tempoMedio} />
+                <Th label="Tempo mediano" tip={TIP.tempoMediano} />
+                <Th label="Menos de 10 s (%)" tip={TIP.menos10s} />
+                <Th label="1 min ou mais (%)" tip={TIP.mais1min} />
+              </tr>
+            </thead>
+            <tbody>
+              {sortedPages.length === 0 && (
+                <tr>
+                  <td className="empty" colSpan={7}>
+                    Nenhuma página com 5 ou mais visitas no período.
+                  </td>
+                </tr>
+              )}
+              {sortedPages.map((p) => (
+                <tr key={`${p.dominio}|${p.pagina}`}>
+                  <td data-label="Domínio">
+                    <strong>{p.dominio}</strong>
+                  </td>
+                  <td data-label="Página" className="ga4-path">
+                    {p.pagina}
+                  </td>
+                  <td data-label="Visitas">{nf.format(p.sessoes)}</td>
+                  <td data-label="Tempo médio">{fmtDuration(p.tempoMedioSeg)}</td>
+                  <td data-label="Tempo mediano">{fmtDuration(p.tempoMedianoSeg)}</td>
+                  <td data-label="Menos de 10 s (%)">{pct(p.pctMenos10s)}</td>
+                  <td data-label="1 min ou mais (%)">{pct(p.pctMais1min)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
 
       <article className="card ads-block">
         <div className="card-head">
@@ -423,6 +579,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
             data não são comparáveis, e a contagem oficial de leads é a do CRM.
           </li>
           <li>Envios de teste ficam de fora da contagem de leads.</li>
+          <li>
+            Tempo de permanência é o tempo ativo (aba em primeiro plano) medido pelo GA4; a última
+            página de uma visita pode registrar menos tempo que o real.
+          </li>
           <li>Uma LP Lovable só aparece aqui se carregar a tag G-L6M2P9XZVW.</li>
           <li>São exibidos somente números agregados, sem dados individuais de visitantes.</li>
         </ul>

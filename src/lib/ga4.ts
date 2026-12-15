@@ -39,12 +39,32 @@ export interface Ga4Origin {
   campanha: string;
   leads: number;
 }
+export interface Ga4DwellDomain {
+  dominio: string;
+  sessoes: number;
+  tempoMedioSeg: number | null;
+  tempoMedianoSeg: number | null;
+  paginasPorSessao: number | null;
+  pctMenos10s: number | null;
+  pctMais1min: number | null;
+}
+export interface Ga4DwellPage {
+  dominio: string;
+  pagina: string;
+  sessoes: number;
+  tempoMedioSeg: number | null;
+  tempoMedianoSeg: number | null;
+  pctMenos10s: number | null;
+  pctMais1min: number | null;
+}
 export interface Ga4Data {
   totals: Ga4Totals;
   days: Ga4Day[];
   domains: Ga4Domain[];
   journey: Ga4Journey[];
   origins: Ga4Origin[];
+  dwellDomains: Ga4DwellDomain[];
+  dwellPages: Ga4DwellPage[];
   readAt: string;
 }
 export type Ga4Result =
@@ -152,4 +172,23 @@ export function campaignLabel(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+/** Segundos em "42 s" ou "1 min 25 s"; valor ausente não vira zero. */
+export function fmtDuration(seconds: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "Sem dados";
+  const total = Math.round(seconds);
+  if (total < 60) return `${total} s`;
+  const rest = total % 60;
+  return rest === 0 ? `${Math.floor(total / 60)} min` : `${Math.floor(total / 60)} min ${rest} s`;
+}
+
+export type DwellPageSort = "visitas" | "mediano";
+/** Ordena as páginas por visitas ou por tempo mediano (sem dado vai para o fim). */
+export function sortDwellPages(rows: Ga4DwellPage[], by: DwellPageSort): Ga4DwellPage[] {
+  return [...rows].sort((a, b) =>
+    by === "visitas"
+      ? b.sessoes - a.sessoes
+      : (b.tempoMedianoSeg ?? -1) - (a.tempoMedianoSeg ?? -1) || b.sessoes - a.sessoes,
+  );
 }

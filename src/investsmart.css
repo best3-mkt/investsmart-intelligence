@@ -2315,7 +2315,6 @@ header.top {
 .ga4-read { margin: 4px 2px 10px; }
 .ga4-how { padding: 13px 15px; }
 .ga4-how summary { cursor: pointer; font-weight: 800; font-size: 13px; }
-.mobile-tabbar { grid-template-columns: repeat(7, minmax(0, 1fr)) !important; }
 @media (max-width: 740px) {
   .ga4-chart { height: 150px; gap: 2px; padding-inline: 10px; }
   .mobile-tab { padding-inline: 2px; }
@@ -2336,4 +2335,17 @@ header.top {
 .ga4-hbar-track i { display: block; height: 100%; min-width: 2px; background: #9966ff; border-radius: 6px; }
 @media (max-width: 740px) {
   .ga4-hbar { grid-template-columns: minmax(0, 110px) minmax(0, 1fr) auto; gap: 7px; }
+}
+
+/* GA4: tempo de permanência */
+.ga4-subhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 16px 15px 8px; border-top: 1px solid var(--border); }
+.ga4-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #807b8a; }
+.ga4-sort button { appearance: none; border: 1px solid var(--border); background: #fff; color: #4a4353; font: 700 11px/1 var(--font); padding: 7px 10px; border-radius: 999px; cursor: pointer; min-height: 30px; }
+.ga4-sort button[aria-pressed="true"] { background: #12002e; border-color: #12002e; color: #ebff70; }
+.ga4-sort button:focus-visible { outline: 2px solid #9966ff; outline-offset: 2px; }
+.ga4-path { word-break: break-word; }
+/* Barra do celular com seis abas: rótulos inteiros em telas de 320 px */
+@media (max-width: 360px) {
+  .mobile-tabbar { padding-inline: 2px; }
+  .mobile-tab { padding-inline: 0; font-size: 8.5px; letter-spacing: -.1px; }
 }
