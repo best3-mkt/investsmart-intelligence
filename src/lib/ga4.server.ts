@@ -73,6 +73,58 @@ j AS (
 SELECT primeiro_dominio, tipo AS tipo_lead, COUNT(*) AS leads, ROUND(AVG(n_dominios), 1) AS media_dominios
 FROM j GROUP BY primeiro_dominio, tipo_lead ORDER BY leads DESC LIMIT 50`;
 
+// Origem dos leads: só parâmetros do link gravados pelo GA4 (gclid, fbclid, UTM) e o referenciador.
+// Nenhum dado de plataforma de anúncios (gasto, impressões, cliques, CPC, CPL) é consultado.
+// String.raw preserva as barras das expressões regulares do SQL.
+const EVENTS = "`" + `${PROJECT}.${DATASET}.events_*` + "`";
+export const Q_ORIGIN = String.raw`
+WITH ev AS (
+  SELECT user_pseudo_id, event_timestamp, event_name,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS sessao,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location') AS url,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_referrer') AS ref,
+    (SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'form_id') AS form_id,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type') AS lead_type
+  FROM ${EVENTS}
+  WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY)) AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))
+),
+toque AS (
+  SELECT user_pseudo_id, sessao, event_timestamp,
+    CASE
+      WHEN REGEXP_CONTAINS(url, r'[?&](gclid|gbraid|wbraid)=') THEN 'Google Ads'
+      WHEN REGEXP_CONTAINS(url, r'[?&]fbclid=') OR LOWER(REGEXP_EXTRACT(url, r'[?&]utm_source=([^&#]*)')) IN ('facebook', 'instagram', 'meta', 'fb', 'ig') THEN 'Meta Ads'
+      WHEN REGEXP_EXTRACT(url, r'[?&]utm_source=([^&#]*)') IS NOT NULL THEN 'Outra campanha (UTM)'
+      WHEN REGEXP_CONTAINS(NET.HOST(ref), r'(^|\.)(google|bing|yahoo|duckduckgo)\.') THEN 'Busca orgânica'
+      WHEN ref IS NOT NULL AND NOT REGEXP_CONTAINS(NET.HOST(ref), r'investsmart|lovable\.app') THEN 'Outro site'
+      ELSE 'Direto / sem origem'
+    END AS canal,
+    REGEXP_EXTRACT(url, r'[?&]utm_campaign=([^&#]*)') AS campanha
+  FROM ev
+  WHERE event_name IN ('session_start', 'page_view')
+),
+leads AS (
+  SELECT user_pseudo_id, MIN(event_timestamp) AS ts,
+    ARRAY_AGG(sessao IGNORE NULLS ORDER BY event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS sessao_lead
+  FROM ev
+  WHERE event_name = 'generate_lead' AND IFNULL(form_id, '') != '' AND IFNULL(lead_type, '') != 'teste'
+  GROUP BY user_pseudo_id
+),
+por_lead AS (
+  SELECT l.user_pseudo_id,
+    ARRAY_AGG(STRUCT(t.canal, t.campanha) ORDER BY t.event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS primeiro,
+    ARRAY_AGG(IF(t.sessao = l.sessao_lead, STRUCT(t.canal, t.campanha), NULL) IGNORE NULLS ORDER BY t.event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS ultimo
+  FROM leads l LEFT JOIN toque t ON t.user_pseudo_id = l.user_pseudo_id AND t.event_timestamp <= l.ts
+  GROUP BY l.user_pseudo_id
+)
+SELECT IFNULL(primeiro.canal, 'Direto / sem origem') AS canal_primeiro_contato,
+  IFNULL(ultimo.canal, 'Direto / sem origem') AS canal_sessao_do_lead,
+  IFNULL(COALESCE(ultimo.campanha, primeiro.campanha), '(sem campanha)') AS campanha,
+  COUNT(*) AS leads
+FROM por_lead
+GROUP BY 1, 2, 3
+ORDER BY leads DESC
+LIMIT 50`;
+
 class MissingTables extends Error {}
 
 const b64url = (input: ArrayBuffer | string) => {
@@ -186,11 +238,12 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
   }
   try {
     const token = await accessToken(clientEmail, privateKey);
-    const [totals, days, domains, journey] = await Promise.all([
+    const [totals, days, domains, journey, origins] = await Promise.all([
       runQuery(token, Q_TOTALS),
       runQuery(token, Q_DAYS),
       runQuery(token, Q_DOMAINS),
       runQuery(token, Q_JOURNEY),
+      runQuery(token, Q_ORIGIN),
     ]);
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
@@ -237,6 +290,19 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
         leads: reqNum(row["leads"], "leads"),
         mediaDominios: optNum(row["media_dominios"]),
       })),
+      origins: origins.map((row) => {
+        const primeiro = row["canal_primeiro_contato"];
+        const sessao = row["canal_sessao_do_lead"];
+        const campanha = row["campanha"];
+        if (!primeiro || !sessao || !campanha)
+          throw new Error("Resposta do BigQuery sem canal ou campanha na origem dos leads.");
+        return {
+          canalPrimeiroContato: primeiro,
+          canalSessaoDoLead: sessao,
+          campanha,
+          leads: reqNum(row["leads"], "leads"),
+        };
+      }),
       readAt: now.toISOString(),
     };
     cached = { at: Date.now(), data };

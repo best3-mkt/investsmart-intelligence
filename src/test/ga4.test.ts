@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   GA4_CACHE_MS,
   bqRows,
+  campaignLabel,
+  originByChannel,
   fillDays,
   isMissingTablesError,
   optNum,
   reqNum,
   saoPauloToday,
 } from "@/lib/ga4";
-import { readGa4 } from "@/lib/ga4.server";
+import { Q_ORIGIN, readGa4 } from "@/lib/ga4.server";
 
 describe("GA4 / BigQuery", () => {
   it("sem segredo configurado devolve 'não configurada', sem números", async () => {
@@ -44,6 +46,40 @@ describe("GA4 / BigQuery", () => {
     expect(days[0]?.dia).toBe("2026-11-15");
     expect(days.at(-1)).toEqual({ dia: "2026-12-14", usuarios: 7, sessoes: 9, leads: 1 });
     expect(days[5]?.usuarios).toBe(0);
+  });
+
+  it("origem dos leads: soma por canal do primeiro contato, do maior para o menor", () => {
+    const rows = [
+      { canalPrimeiroContato: "Meta Ads", canalSessaoDoLead: "Meta Ads", campanha: "a", leads: 4 },
+      {
+        canalPrimeiroContato: "Google Ads",
+        canalSessaoDoLead: "Direto / sem origem",
+        campanha: "b",
+        leads: 9,
+      },
+      {
+        canalPrimeiroContato: "Meta Ads",
+        canalSessaoDoLead: "Busca orgânica",
+        campanha: "c",
+        leads: 3,
+      },
+    ];
+    expect(originByChannel(rows)).toEqual([
+      { canal: "Google Ads", leads: 9 },
+      { canal: "Meta Ads", leads: 7 },
+    ]);
+    expect(originByChannel([])).toEqual([]);
+    expect(campaignLabel("black%20friday+2026")).toBe("black friday 2026");
+    expect(campaignLabel("100%")).toBe("100%");
+  });
+
+  it("consulta de origem não pede dado de plataforma de anúncio nem devolve identificador", () => {
+    expect(Q_ORIGIN).toContain(String.raw`r'(^|\.)(google|bing|yahoo|duckduckgo)\.'`);
+    expect(Q_ORIGIN).toContain("`investsmart-intelligence.analytics_352116736.events_*`");
+    expect(Q_ORIGIN).not.toMatch(/spend|impression|clicks|cpc|cpl|cost/i);
+    const finalSelect = Q_ORIGIN.slice(Q_ORIGIN.lastIndexOf("\nSELECT"));
+    expect(finalSelect).not.toContain("user_pseudo_id");
+    expect(Q_ORIGIN.trimStart().startsWith("WITH")).toBe(true);
   });
 
   it("usa o dia de São Paulo e cache de 15 minutos", () => {

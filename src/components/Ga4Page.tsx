@@ -1,9 +1,13 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type Ga4Data,
   type Ga4Result,
   GA4_NOT_CONFIGURED_MESSAGE,
   GA4_NO_TABLES_MESSAGE,
+  campaignLabel,
+  originByChannel,
 } from "@/lib/ga4";
 import { fmtDateTime } from "@/lib/trends-feed";
 
@@ -16,6 +20,68 @@ export interface Ga4State {
 const nf = new Intl.NumberFormat("pt-BR");
 const nf1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const fmtDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
+const TIP = {
+  usuarios:
+    "Pessoas diferentes (navegadores) que visitaram o site ou as LPs nos últimos 30 dias. Só conta quem aceitou cookies.",
+  sessoes:
+    "Visitas. Uma pessoa pode fazer várias visitas; cada visita termina após 30 min sem atividade.",
+  paginas: "Total de páginas abertas em todas as visitas.",
+  leads:
+    "Formulários do site aceitos (evento generate_lead). Testes ficam de fora. A contagem oficial continua sendo o CRM.",
+  porDia:
+    "Quantas pessoas visitaram em cada dia. Passe o mouse numa barra para ver sessões e leads do dia.",
+  tabelaDominios:
+    "Números de cada endereço nos últimos 30 dias, do que teve mais usuários para o que teve menos. Vêm do GA4.",
+  dominio: "Endereço onde a visita aconteceu: site principal, LP em subdomínio ou LP na Lovable.",
+  engajamento: "Tempo médio, em segundos, com a página aberta e em primeiro plano por pessoa.",
+  jornada: "Primeiro endereço que a pessoa visitou nos 30 dias antes de enviar o formulário.",
+  tipoLead: "Tipo de formulário informado pelo site no envio (parâmetro lead_type do GA4).",
+  leadsPessoas: "Pessoas que enviaram formulário nessa combinação. Cada pessoa conta uma vez.",
+  dominiosMedia: "Em quantos endereços diferentes (LP, site) a pessoa passou antes de virar lead.",
+  origem:
+    "Origem identificada pelos parâmetros do link (gclid, fbclid, UTM) gravados pelo GA4. Não usa dados das plataformas de anúncio. Só inclui quem aceitou cookies; links sem UTM aparecem como direto ou outro site.",
+  canalPrimeiro:
+    "Como a pessoa chegou pela primeira vez nos 30 dias antes de virar lead (ex.: anúncio do Meta, anúncio do Google, busca, direto).",
+  canalConverteu: "Como a pessoa chegou na visita em que enviou o formulário.",
+  campanha: "Nome da campanha na UTM do link (utm_campaign), quando existe.",
+} as const;
+
+/** Ícone de explicação: abre ao passar o mouse, ao receber foco e ao tocar. */
+function Info({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="ga4-info"
+          aria-label={`O que significa: ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(true);
+          }}
+        >
+          i
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="ga4-tooltip" collisionPadding={8}>
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function Th({ label, tip }: { label: string; tip: string }) {
+  return (
+    <th>
+      <span className="ga4-th">
+        {label}
+        <Info label={label} text={tip} />
+      </span>
+    </th>
+  );
+}
 
 function StateBox({
   tone,
@@ -91,17 +157,23 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
         onRetry={onRetry}
       />
     );
-  return <Ga4Content data={result.data} rereadFailed={Boolean(st.error)} />;
+  return (
+    <TooltipProvider delayDuration={120}>
+      <Ga4Content data={result.data} rereadFailed={Boolean(st.error)} />
+    </TooltipProvider>
+  );
 }
 
 function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
-  const { totals, days, domains, journey } = data;
+  const { totals, days, domains, journey, origins } = data;
+  const channels = originByChannel(origins);
+  const maxChannel = Math.max(1, ...channels.map((c) => c.leads));
   const max = Math.max(1, ...days.map((d) => d.usuarios));
-  const cards: [string, number][] = [
-    ["Usuários", totals.usuarios],
-    ["Sessões", totals.sessoes],
-    ["Páginas vistas", totals.pageViews],
-    ["Leads (formulário enviado)", totals.leads],
+  const cards: [string, number, string][] = [
+    ["Usuários", totals.usuarios, TIP.usuarios],
+    ["Sessões", totals.sessoes, TIP.sessoes],
+    ["Páginas vistas", totals.pageViews, TIP.paginas],
+    ["Leads (formulário enviado)", totals.leads, TIP.leads],
   ];
   return (
     <>
@@ -120,9 +192,12 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
         <strong>{nf.format(totals.leads)}</strong> leads registrados no GA4.
       </p>
       <div className="kpis">
-        {cards.map(([label, value]) => (
+        {cards.map(([label, value, tip]) => (
           <div className="kpi" key={label}>
-            <div className="kpi-label">{label}</div>
+            <div className="kpi-label ga4-th">
+              {label}
+              <Info label={label} text={tip} />
+            </div>
             <div className="kpi-value">{nf.format(value)}</div>
             <div className="kpi-caption">· 30 dias</div>
           </div>
@@ -132,7 +207,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
       <article className="card ads-block">
         <div className="card-head">
           <div>
-            <div className="card-title">Usuários por dia</div>
+            <div className="card-title ga4-th">
+              Usuários por dia
+              <Info label="Usuários por dia" text={TIP.porDia} />
+            </div>
             <div className="card-sub">
               Passe o cursor ou toque em uma barra para ver sessões e leads do dia.
             </div>
@@ -170,7 +248,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
       <article className="card ads-block">
         <div className="card-head">
           <div>
-            <div className="card-title">Comportamento por domínio e landing page</div>
+            <div className="card-title ga4-th">
+              Comportamento por domínio e landing page
+              <Info label="Comportamento por domínio e landing page" text={TIP.tabelaDominios} />
+            </div>
             <div className="card-sub">Até 25 domínios com mais usuários no período.</div>
           </div>
           <span className="tag">{domains.length} DOMÍNIOS</span>
@@ -179,12 +260,12 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           <table>
             <thead>
               <tr>
-                <th>Domínio</th>
-                <th>Usuários</th>
-                <th>Sessões</th>
-                <th>Páginas vistas</th>
-                <th>Engajamento médio por usuário</th>
-                <th>Leads</th>
+                <Th label="Domínio" tip={TIP.dominio} />
+                <Th label="Usuários" tip={TIP.usuarios} />
+                <Th label="Sessões" tip={TIP.sessoes} />
+                <Th label="Páginas vistas" tip={TIP.paginas} />
+                <Th label="Engajamento (s)" tip={TIP.engajamento} />
+                <Th label="Leads" tip={TIP.leads} />
               </tr>
             </thead>
             <tbody>
@@ -203,7 +284,7 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
                   <td data-label="Usuários">{nf.format(d.usuarios)}</td>
                   <td data-label="Sessões">{nf.format(d.sessoes)}</td>
                   <td data-label="Páginas vistas">{nf.format(d.pageViews)}</td>
-                  <td data-label="Engajamento médio">
+                  <td data-label="Engajamento (s)">
                     {d.engajamentoMedioSeg == null
                       ? "Sem dados"
                       : `${nf1.format(d.engajamentoMedioSeg)} s`}
@@ -219,7 +300,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
       <article className="card ads-block">
         <div className="card-head">
           <div>
-            <div className="card-title">Jornada dos leads: por onde entraram</div>
+            <div className="card-title ga4-th">
+              Jornada dos leads: por onde entraram
+              <Info label="Jornada dos leads" text={TIP.jornada} />
+            </div>
             <div className="card-sub">
               Primeiro domínio visitado por quem enviou formulário e quantos domínios viu até o
               primeiro envio. Cada pessoa conta uma vez.
@@ -231,10 +315,10 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           <table>
             <thead>
               <tr>
-                <th>Primeiro domínio</th>
-                <th>Tipo de lead</th>
-                <th>Leads</th>
-                <th>Média de domínios visitados</th>
+                <Th label="Primeiro domínio" tip={TIP.jornada} />
+                <Th label="Tipo de lead" tip={TIP.tipoLead} />
+                <Th label="Leads" tip={TIP.leadsPessoas} />
+                <Th label="Domínios visitados (média)" tip={TIP.dominiosMedia} />
               </tr>
             </thead>
             <tbody>
@@ -252,9 +336,76 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
                   </td>
                   <td data-label="Tipo de lead">{j.tipoLead ?? "Não informado"}</td>
                   <td data-label="Leads">{nf.format(j.leads)}</td>
-                  <td data-label="Média de domínios">
+                  <td data-label="Domínios visitados (média)">
                     {j.mediaDominios == null ? "Sem dados" : nf1.format(j.mediaDominios)}
                   </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article className="card ads-block">
+        <div className="card-head">
+          <div>
+            <div className="card-title ga4-th">
+              Origem dos leads (jornada completa)
+              <Info label="Origem dos leads" text={TIP.origem} />
+            </div>
+            <div className="card-sub">
+              De onde vieram as pessoas que enviaram formulário, segundo o link registrado pelo GA4.
+              Sem gasto, impressões ou cliques das plataformas de anúncio.
+            </div>
+          </div>
+          <span className="tag">{origins.length} COMBINAÇÕES</span>
+        </div>
+        {channels.length > 0 && (
+          <div className="ga4-hbars">
+            <div className="ga4-hbars-title ga4-th">
+              Leads por canal do primeiro contato
+              <Info label="Leads por canal do primeiro contato" text={TIP.canalPrimeiro} />
+            </div>
+            {channels.map((c) => (
+              <div className="ga4-hbar" key={c.canal}>
+                <span className="ga4-hbar-name">{c.canal}</span>
+                <span className="ga4-hbar-track" aria-hidden="true">
+                  <i style={{ width: `${(c.leads / maxChannel) * 100}%` }} />
+                </span>
+                <strong>{nf.format(c.leads)}</strong>
+              </div>
+            ))}
+            {origins.length >= 50 && (
+              <p className="ads-small">Soma das 50 combinações com mais leads.</p>
+            )}
+          </div>
+        )}
+        <div className="table-container ads-scroll">
+          <table>
+            <thead>
+              <tr>
+                <Th label="Canal do primeiro contato" tip={TIP.canalPrimeiro} />
+                <Th label="Canal da visita que converteu" tip={TIP.canalConverteu} />
+                <Th label="Campanha (utm_campaign)" tip={TIP.campanha} />
+                <Th label="Leads" tip={TIP.leadsPessoas} />
+              </tr>
+            </thead>
+            <tbody>
+              {origins.length === 0 && (
+                <tr>
+                  <td className="empty" colSpan={4}>
+                    Nenhum lead registrado no GA4 no período.
+                  </td>
+                </tr>
+              )}
+              {origins.map((o) => (
+                <tr key={`${o.canalPrimeiroContato}|${o.canalSessaoDoLead}|${o.campanha}`}>
+                  <td data-label="Canal do primeiro contato">
+                    <strong>{o.canalPrimeiroContato}</strong>
+                  </td>
+                  <td data-label="Canal da visita que converteu">{o.canalSessaoDoLead}</td>
+                  <td data-label="Campanha (utm_campaign)">{campaignLabel(o.campanha)}</td>
+                  <td data-label="Leads">{nf.format(o.leads)}</td>
                 </tr>
               ))}
             </tbody>

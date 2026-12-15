@@ -33,11 +33,18 @@ export interface Ga4Journey {
   leads: number;
   mediaDominios: number | null;
 }
+export interface Ga4Origin {
+  canalPrimeiroContato: string;
+  canalSessaoDoLead: string;
+  campanha: string;
+  leads: number;
+}
 export interface Ga4Data {
   totals: Ga4Totals;
   days: Ga4Day[];
   domains: Ga4Domain[];
   journey: Ga4Journey[];
+  origins: Ga4Origin[];
   readAt: string;
 }
 export type Ga4Result =
@@ -106,4 +113,23 @@ export function fillDays(rows: Ga4Day[], today: string): Ga4Day[] {
     out.push(byDay.get(dia) ?? { dia, usuarios: 0, sessoes: 0, leads: 0 });
   }
   return out;
+}
+
+/** Leads por canal do primeiro contato, somando só as combinações devolvidas pela consulta. */
+export function originByChannel(rows: Ga4Origin[]): { canal: string; leads: number }[] {
+  const sums = new Map<string, number>();
+  for (const row of rows)
+    sums.set(row.canalPrimeiroContato, (sums.get(row.canalPrimeiroContato) ?? 0) + row.leads);
+  return [...sums]
+    .map(([canal, leads]) => ({ canal, leads }))
+    .sort((a, b) => b.leads - a.leads || a.canal.localeCompare(b.canal, "pt-BR"));
+}
+
+/** utm_campaign vem codificada no link; se não der para decodificar, mostra como veio. */
+export function campaignLabel(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " "));
+  } catch {
+    return raw;
+  }
 }

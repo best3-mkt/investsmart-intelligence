@@ -2320,3 +2320,20 @@ header.top {
   .ga4-chart { height: 150px; gap: 2px; padding-inline: 10px; }
   .mobile-tab { padding-inline: 2px; }
 }
+
+/* GA4: explicações e origem dos leads */
+.ga4-th { display: inline-flex; align-items: center; gap: 6px; }
+.ga4-info { appearance: none; flex: none; width: 16px; height: 16px; padding: 0; border: 1px solid currentColor; border-radius: 50%; background: transparent; color: inherit; opacity: .6; font: 700 10px/1 var(--font); font-style: italic; text-transform: none; letter-spacing: 0; cursor: help; position: relative; }
+.ga4-info::after { content: ""; position: absolute; inset: -8px; }
+.ga4-info:hover, .ga4-info:focus-visible { opacity: 1; }
+.ga4-info:focus-visible { outline: 2px solid #9966ff; outline-offset: 2px; }
+.ga4-tooltip { max-width: min(280px, calc(100vw - 24px)); background: #12002e; color: #fff; font-family: var(--font); font-size: 12px; line-height: 1.45; font-weight: 500; text-transform: none; letter-spacing: 0; padding: 9px 11px; border-radius: 9px; z-index: 300; }
+.ga4-hbars { padding: 14px 15px 6px; display: grid; gap: 8px; }
+.ga4-hbars-title { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .6px; color: #6b38b7; }
+.ga4-hbar { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
+.ga4-hbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga4-hbar-track { height: 8px; background: #f0edf4; border-radius: 6px; overflow: hidden; }
+.ga4-hbar-track i { display: block; height: 100%; min-width: 2px; background: #9966ff; border-radius: 6px; }
+@media (max-width: 740px) {
+  .ga4-hbar { grid-template-columns: minmax(0, 110px) minmax(0, 1fr) auto; gap: 7px; }
+}
