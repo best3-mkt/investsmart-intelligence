@@ -93,6 +93,26 @@ export function isMissingTablesError(httpStatus: number, message: string): boole
   );
 }
 
+/** 403 que o BigQuery devolve tanto para falta de permissão quanto para tabela inexistente. */
+export function isAmbiguousAccessError(httpStatus: number, message: string): boolean {
+  return httpStatus === 403 && /or perhaps it does not exist/i.test(message);
+}
+
+/**
+ * Desempata o 403 ambíguo com a conferência direta do conjunto de dados:
+ * dataset inexistente (404) ou existente sem nenhuma tabela events_* = ainda sem tabelas.
+ * Qualquer outra resposta (sem acesso, listagem incompleta, tabelas presentes) continua erro real.
+ */
+export function classifyDatasetCheck(
+  datasetStatus: number,
+  tableIds: string[] | null,
+): "no_tables" | "error" {
+  if (datasetStatus === 404) return "no_tables";
+  if (datasetStatus === 200 && tableIds && !tableIds.some((id) => id.startsWith("events_")))
+    return "no_tables";
+  return "error";
+}
+
 /** Data de hoje (AAAA-MM-DD) no fuso de São Paulo. */
 export function saoPauloToday(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", {

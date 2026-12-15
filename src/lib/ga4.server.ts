@@ -5,7 +5,9 @@ import {
   type Ga4Result,
   GA4_CACHE_MS,
   bqRows,
+  classifyDatasetCheck,
   fillDays,
+  isAmbiguousAccessError,
   isMissingTablesError,
   optNum,
   reqNum,
@@ -126,6 +128,30 @@ ORDER BY leads DESC
 LIMIT 50`;
 
 class MissingTables extends Error {}
+class AmbiguousAccess extends Error {}
+
+/** Confere, com o mesmo token, se o conjunto de dados existe e se já tem tabelas events_*. */
+async function checkDataset(token: string): Promise<"no_tables" | "error"> {
+  const base = `https://bigquery.googleapis.com/bigquery/v2/projects/${PROJECT}/datasets/${DATASET}`;
+  const headers = { authorization: "Bearer " + token };
+  const dataset = await fetch(base, { headers, signal: AbortSignal.timeout(12_000) });
+  if (dataset.status !== 200) return classifyDatasetCheck(dataset.status, null);
+  const list = await fetch(base + "/tables?maxResults=1000", {
+    headers,
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!list.ok) return "error";
+  const body = (await list.json()) as {
+    nextPageToken?: string;
+    tables?: { tableReference?: { tableId?: string } }[];
+  };
+  const ids = (body.tables ?? []).flatMap((t) =>
+    t.tableReference?.tableId ? [t.tableReference.tableId] : [],
+  );
+  // Listagem incompleta não prova ausência: sem events_* e com mais páginas, mantém erro.
+  if (body.nextPageToken && !ids.some((id) => id.startsWith("events_"))) return "error";
+  return classifyDatasetCheck(200, ids);
+}
 
 const b64url = (input: ArrayBuffer | string) => {
   const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
@@ -208,6 +234,7 @@ async function runQuery(token: string, query: string): Promise<Record<string, st
       // corpo não é JSON; usa o texto bruto
     }
     if (isMissingTablesError(response.status, message)) throw new MissingTables(message);
+    if (isAmbiguousAccessError(response.status, message)) throw new AmbiguousAccess(message);
     console.error(`GA4/BigQuery consulta falhou [${response.status}]: ${text}`);
     throw new Error(`O BigQuery recusou a consulta (HTTP ${response.status}).`);
   }
@@ -236,14 +263,16 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
       message: "O segredo GCP_SERVICE_ACCOUNT_JSON não é um JSON de conta de serviço válido.",
     };
   }
+  let token: string | null = null;
   try {
-    const token = await accessToken(clientEmail, privateKey);
+    token = await accessToken(clientEmail, privateKey);
+    const bearer = token;
     const [totals, days, domains, journey, origins] = await Promise.all([
-      runQuery(token, Q_TOTALS),
-      runQuery(token, Q_DAYS),
-      runQuery(token, Q_DOMAINS),
-      runQuery(token, Q_JOURNEY),
-      runQuery(token, Q_ORIGIN),
+      runQuery(bearer, Q_TOTALS),
+      runQuery(bearer, Q_DAYS),
+      runQuery(bearer, Q_DOMAINS),
+      runQuery(bearer, Q_JOURNEY),
+      runQuery(bearer, Q_ORIGIN),
     ]);
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
@@ -309,6 +338,17 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
     return { status: "ok", data };
   } catch (error) {
     if (error instanceof MissingTables) return { status: "no_tables" };
+    if (error instanceof AmbiguousAccess) {
+      let verdict: "no_tables" | "error" = "error";
+      try {
+        if (token) verdict = await checkDataset(token);
+      } catch (checkError) {
+        console.error(checkError);
+      }
+      if (verdict === "no_tables") return { status: "no_tables" };
+      console.error(`GA4/BigQuery consulta falhou [403]: ${error.message}`);
+      return { status: "error", message: "O BigQuery recusou a consulta (HTTP 403)." };
+    }
     console.error(error);
     return {
       status: "error",

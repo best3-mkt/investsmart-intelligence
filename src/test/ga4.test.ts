@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   GA4_CACHE_MS,
   bqRows,
+  classifyDatasetCheck,
+  isAmbiguousAccessError,
   campaignLabel,
   originByChannel,
   fillDays,
@@ -27,6 +29,25 @@ describe("GA4 / BigQuery", () => {
     expect(isMissingTablesError(404, "Not found: Dataset x:analytics_352116736")).toBe(true);
     expect(isMissingTablesError(400, "x.events_* does not match any table.")).toBe(true);
     expect(isMissingTablesError(403, "Access Denied: permission bigquery.jobs.create")).toBe(false);
+  });
+
+  it("403 ambíguo só vira 'sem tabelas' depois de conferir o conjunto de dados", () => {
+    const ambiguous =
+      "Access Denied: Table investsmart-intelligence:analytics_352116736.events_*: User does not have permission to query table investsmart-intelligence:analytics_352116736.events_*, or perhaps it does not exist.";
+    expect(isAmbiguousAccessError(403, ambiguous)).toBe(true);
+    expect(isMissingTablesError(403, ambiguous)).toBe(false);
+    expect(
+      isAmbiguousAccessError(403, "User does not have bigquery.jobs.create permission in project"),
+    ).toBe(false);
+    // conjunto de dados inexistente, ou existente sem events_*: aviso de exportação pendente
+    expect(classifyDatasetCheck(404, null)).toBe("no_tables");
+    expect(classifyDatasetCheck(200, [])).toBe("no_tables");
+    expect(classifyDatasetCheck(200, ["pseudonymous_users_20261215"])).toBe("no_tables");
+    // tabelas existem, ou a conferência não foi possível: erro real
+    expect(classifyDatasetCheck(200, ["events_20261215"])).toBe("error");
+    expect(classifyDatasetCheck(200, ["events_intraday_20261215"])).toBe("error");
+    expect(classifyDatasetCheck(403, null)).toBe("error");
+    expect(classifyDatasetCheck(200, null)).toBe("error");
   });
 
   it("valor ausente não vira zero", () => {
