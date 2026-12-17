@@ -7,6 +7,10 @@ import {
   campaignLabel,
   originByChannel,
   fillDays,
+  ga4Period,
+  periodPhrase,
+  periodShort,
+  windowCompleteOn,
   firstSectionBelowHalf,
   fmtDuration,
   groupSections,
@@ -79,6 +83,40 @@ describe("GA4 / BigQuery", () => {
     expect(days[0]?.dia).toBe("2026-11-15");
     expect(days.at(-1)).toEqual({ dia: "2026-12-14", usuarios: 7, sessoes: 9, leads: 1 });
     expect(days[5]?.usuarios).toBe(0);
+  });
+
+  it("gráfico não mostra como 0 os dias anteriores à exportação", () => {
+    const days = fillDays(
+      [{ dia: "2026-12-15", usuarios: 50, sessoes: 60, leads: 2 }],
+      "2026-12-17",
+      "2026-12-15",
+    );
+    expect(days.map((d) => d.dia)).toEqual(["2026-12-15", "2026-12-16"]);
+    expect(days[1]?.usuarios).toBe(0);
+  });
+
+  it("período real: parcial enquanto a exportação tem menos de 30 dias", () => {
+    const p = ga4Period("20261215", "20261216");
+    expect(p).toEqual({ inicio: "2026-12-15", fim: "2026-12-16", dias: 2, completo: false });
+    expect(periodShort(p)).toBe("15/12 a 16/12");
+    expect(periodPhrase(p)).toBe("De 15/12 a 16/12 (2 dias)");
+    expect(windowCompleteOn(p)).toBe("2027-01-14");
+
+    const one = ga4Period("20261215", "20261215");
+    expect(periodShort(one)).toBe("15/12");
+    expect(periodPhrase(one)).toBe("Em 15/12 (1 dia)");
+
+    const full = ga4Period("20261201", "20261231");
+    expect(full.completo).toBe(true);
+    expect(periodShort(full)).toBe("30 dias");
+    expect(periodPhrase(full)).toBe("Nos últimos 30 dias");
+  });
+
+  it("período sem tabelas ou com sufixo inválido não inventa datas", () => {
+    for (const p of [ga4Period(null, null), ga4Period("intraday_1", "20261216")]) {
+      expect(p).toEqual({ inicio: null, fim: null, dias: 0, completo: false });
+      expect(periodShort(p)).toBe("sem dados");
+    }
   });
 
   it("origem dos leads: soma por canal do primeiro contato, do maior para o menor", () => {

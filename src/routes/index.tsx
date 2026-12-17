@@ -218,7 +218,7 @@ function App() {
       "Google Analytics 4 · BigQuery",
       "SITE &",
       "LPs (GA4)",
-      "Números agregados do site investsmart.com.br e das landing pages nos últimos 30 dias.",
+      "Números agregados do site investsmart.com.br e das landing pages: últimos 30 dias, ou o período já exportado do GA4, se for menor.",
     ],
   };
   const title = titles[view];

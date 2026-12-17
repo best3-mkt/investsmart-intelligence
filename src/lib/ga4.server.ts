@@ -7,6 +7,7 @@ import {
   bqRows,
   classifyDatasetCheck,
   fillDays,
+  ga4Period,
   isAmbiguousAccessError,
   isMissingTablesError,
   optNum,
@@ -25,7 +26,7 @@ const MAX_BYTES_BILLED = "1073741824";
 const BASE = `
 WITH base AS (
   SELECT
-    user_pseudo_id, event_name, event_timestamp,
+    user_pseudo_id, event_name, event_timestamp, _TABLE_SUFFIX AS sufixo,
     (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id' LIMIT 1) AS sid,
     NET.HOST((SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location' LIMIT 1)) AS dominio,
     (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'engagement_time_msec' LIMIT 1) AS eng,
@@ -44,7 +45,8 @@ e AS (
 
 const Q_TOTALS = `${BASE}
 SELECT COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes,
-  COUNTIF(event_name = 'page_view') AS page_views, COUNTIF(is_lead) AS leads
+  COUNTIF(event_name = 'page_view') AS page_views, COUNTIF(is_lead) AS leads,
+  MIN(sufixo) AS primeira_tabela, MAX(sufixo) AS ultima_tabela
 FROM e`;
 
 const Q_DAYS = `${BASE}
@@ -425,6 +427,7 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
     const now = new Date();
+    const period = ga4Period(t["primeira_tabela"], t["ultima_tabela"]);
     const data: Ga4Data = {
       totals: {
         usuarios: reqNum(t["usuarios"], "usuarios"),
@@ -432,6 +435,7 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
         pageViews: reqNum(t["page_views"], "page_views"),
         leads: reqNum(t["leads"], "leads"),
       },
+      period,
       days: fillDays(
         days.flatMap((row) =>
           row["dia"]
@@ -446,6 +450,7 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
             : [],
         ),
         saoPauloToday(now),
+        period.inicio,
       ),
       domains: domains.flatMap((row) =>
         row["dominio"]

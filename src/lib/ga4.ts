@@ -78,8 +78,17 @@ export interface Ga4SectionRow {
   sessoesViram: number;
   pctViram: number | null;
 }
+/** Período realmente coberto pelas tabelas diárias lidas (o export pode ter menos de 30 dias). */
+export interface Ga4Period {
+  inicio: string | null;
+  fim: string | null;
+  dias: number;
+  /** true quando a janela de 30 dias já está toda coberta por tabelas. */
+  completo: boolean;
+}
 export interface Ga4Data {
   totals: Ga4Totals;
+  period: Ga4Period;
   days: Ga4Day[];
   domains: Ga4Domain[];
   journey: Ga4Journey[];
@@ -172,16 +181,64 @@ export function saoPauloToday(now: Date): string {
   }).format(now);
 }
 
-/** 30 dias terminando ontem (a exportação é diária); dia sem linha no GA4 = 0 no gráfico. */
-export function fillDays(rows: Ga4Day[], today: string): Ga4Day[] {
+/**
+ * 30 dias terminando ontem (a exportação é diária); dia sem linha no GA4 = 0 no gráfico.
+ * Com firstDay (primeira tabela exportada), os dias anteriores à exportação ficam de fora:
+ * não há dado para eles, e mostrá-los como 0 sugeriria ausência de visitas.
+ */
+export function fillDays(rows: Ga4Day[], today: string, firstDay?: string | null): Ga4Day[] {
   const byDay = new Map(rows.map((row) => [row.dia, row]));
   const base = new Date(today + "T00:00:00Z").getTime();
   const out: Ga4Day[] = [];
   for (let back = GA4_WINDOW_DAYS; back >= 1; back--) {
     const dia = new Date(base - back * 86_400_000).toISOString().slice(0, 10);
+    if (firstDay && dia < firstDay) continue;
     out.push(byDay.get(dia) ?? { dia, usuarios: 0, sessoes: 0, leads: 0 });
   }
   return out;
+}
+
+/** Converte os sufixos AAAAMMDD da primeira e da última tabela lidas no período coberto. */
+export function ga4Period(
+  firstSuffix: string | null | undefined,
+  lastSuffix: string | null | undefined,
+): Ga4Period {
+  const iso = (s: string | null | undefined) =>
+    s && /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : null;
+  const inicio = iso(firstSuffix);
+  const fim = iso(lastSuffix);
+  if (!inicio || !fim || fim < inicio) return { inicio: null, fim: null, dias: 0, completo: false };
+  const dias =
+    Math.round((Date.parse(fim + "T00:00:00Z") - Date.parse(inicio + "T00:00:00Z")) / 86_400_000) +
+    1;
+  return { inicio, fim, dias, completo: dias >= GA4_WINDOW_DAYS };
+}
+
+const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
+/** Rótulo curto do período: "30 dias", "15/12 a 16/12" ou "16/12". */
+export function periodShort(p: Ga4Period): string {
+  if (p.completo) return `${GA4_WINDOW_DAYS} dias`;
+  if (!p.inicio || !p.fim) return "sem dados";
+  return p.inicio === p.fim ? ddmm(p.inicio) : `${ddmm(p.inicio)} a ${ddmm(p.fim)}`;
+}
+
+/** Abertura de frase: "Nos últimos 30 dias" ou "De 15/12 a 16/12 (2 dias)". */
+export function periodPhrase(p: Ga4Period): string {
+  if (p.completo) return `Nos últimos ${GA4_WINDOW_DAYS} dias`;
+  if (!p.inicio || !p.fim) return "No período disponível";
+  const n = `${p.dias} ${p.dias === 1 ? "dia" : "dias"}`;
+  return p.inicio === p.fim ? `Em ${ddmm(p.inicio)} (1 dia)` : `De ${periodShort(p)} (${n})`;
+}
+
+/**
+ * Data a partir da qual a janela de 30 dias aparece completa: o 30º dia exportado
+ * (primeiro dia + 29) só chega ao BigQuery no dia seguinte, ou seja, primeiro dia + 30.
+ */
+export function windowCompleteOn(p: Ga4Period): string | null {
+  if (!p.inicio) return null;
+  const t = Date.parse(p.inicio + "T00:00:00Z") + GA4_WINDOW_DAYS * 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 /** Leads por canal do primeiro contato, somando só as combinações devolvidas pela consulta. */

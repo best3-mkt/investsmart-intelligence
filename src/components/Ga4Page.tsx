@@ -15,6 +15,9 @@ import {
   groupSections,
   sortDwellPages,
   originByChannel,
+  periodPhrase,
+  periodShort,
+  windowCompleteOn,
 } from "@/lib/ga4";
 import { fmtDateTime } from "@/lib/trends-feed";
 
@@ -30,7 +33,7 @@ const fmtDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 const TIP = {
   usuarios:
-    "Pessoas diferentes (navegadores) que visitaram o site ou as LPs nos últimos 30 dias. Só conta quem aceitou cookies.",
+    "Pessoas diferentes (navegadores) que visitaram o site ou as LPs no período mostrado. Só conta quem aceitou cookies.",
   sessoes:
     "Visitas. Uma pessoa pode fazer várias visitas; cada visita termina após 30 min sem atividade.",
   paginas: "Total de páginas abertas em todas as visitas.",
@@ -39,17 +42,17 @@ const TIP = {
   porDia:
     "Quantas pessoas visitaram em cada dia. Passe o mouse numa barra para ver sessões e leads do dia.",
   tabelaDominios:
-    "Números de cada endereço nos últimos 30 dias, do que teve mais usuários para o que teve menos. Vêm do GA4.",
+    "Números de cada endereço no período mostrado, do que teve mais usuários para o que teve menos. Vêm do GA4.",
   dominio: "Endereço onde a visita aconteceu: site principal, LP em subdomínio ou LP na Lovable.",
   engajamento: "Tempo médio, em segundos, com a página aberta e em primeiro plano por pessoa.",
-  jornada: "Primeiro endereço que a pessoa visitou nos 30 dias antes de enviar o formulário.",
+  jornada: "Primeiro endereço que a pessoa visitou no período, antes de enviar o formulário.",
   tipoLead: "Tipo de formulário informado pelo site no envio (parâmetro lead_type do GA4).",
   leadsPessoas: "Pessoas que enviaram formulário nessa combinação. Cada pessoa conta uma vez.",
   dominiosMedia: "Em quantos endereços diferentes (LP, site) a pessoa passou antes de virar lead.",
   origem:
     "Origem identificada pelos parâmetros do link (gclid, fbclid, UTM) gravados pelo GA4. Não usa dados das plataformas de anúncio. Só inclui quem aceitou cookies; links sem UTM aparecem como direto ou outro site.",
   canalPrimeiro:
-    "Como a pessoa chegou pela primeira vez nos 30 dias antes de virar lead (ex.: anúncio do Meta, anúncio do Google, busca, direto).",
+    "Como a pessoa chegou pela primeira vez no período, antes de virar lead (ex.: anúncio do Meta, anúncio do Google, busca, direto).",
   canalConverteu: "Como a pessoa chegou na visita em que enviou o formulário.",
   campanha: "Nome da campanha na UTM do link (utm_campaign), quando existe.",
   permanencia:
@@ -371,7 +374,9 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
 
 function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
   const { totals, days, domains, journey, origins, dwellDomains, dwellPages } = data;
-  const { scrollPages, sections } = data;
+  const { scrollPages, sections, period } = data;
+  const short = periodShort(period);
+  const completeOn = windowCompleteOn(period);
   const [pageSort, setPageSort] = useState<DwellPageSort>("visitas");
   const sortedPages = sortDwellPages(dwellPages, pageSort);
   const medians = dwellDomains.filter((d) => d.tempoMedianoSeg != null);
@@ -397,8 +402,21 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
           <span className="flag">ÚLTIMA LEITURA</span>
         </div>
       )}
+      {!period.completo && period.inicio && (
+        <div className="notice stale" role="status">
+          <span>
+            <strong>Período parcial:</strong> a exportação do GA4 para o BigQuery começou em{" "}
+            {fmtDay(period.inicio)}. Os números abaixo cobrem só {short} ({period.dias}{" "}
+            {period.dias === 1 ? "dia" : "dias"} com dados), não 30 dias.
+            {completeOn && (
+              <> A janela de 30 dias aparece completa a partir de {fmtDay(completeOn)}.</>
+            )}
+          </span>
+          <span className="flag">{short.toUpperCase()}</span>
+        </div>
+      )}
       <p className="ga4-lead">
-        Nos últimos 30 dias, o site e as landing pages tiveram{" "}
+        {periodPhrase(period)}, o site e as landing pages tiveram{" "}
         <strong>{nf.format(totals.usuarios)}</strong> usuários e{" "}
         <strong>{nf.format(totals.leads)}</strong> leads registrados no GA4.
       </p>
@@ -410,7 +428,7 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
               <Info label={label} text={tip} />
             </div>
             <div className="kpi-value">{nf.format(value)}</div>
-            <div className="kpi-caption">· 30 dias</div>
+            <div className="kpi-caption">· {short}</div>
           </div>
         ))}
       </div>
@@ -426,7 +444,7 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
               Quanto tempo as pessoas ficam, por visita, no site e em cada landing page.
             </div>
           </div>
-          <span className="tag">30 DIAS</span>
+          <span className="tag">{short.toUpperCase()}</span>
         </div>
         {medians.length > 0 && (
           <div className="ga4-hbars">
@@ -563,9 +581,9 @@ function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boole
               Passe o cursor ou toque em uma barra para ver sessões e leads do dia.
             </div>
           </div>
-          <span className="tag">30 DIAS</span>
+          <span className="tag">{short.toUpperCase()}</span>
         </div>
-        <div className="ga4-chart" role="list" aria-label="Usuários por dia nos últimos 30 dias">
+        <div className="ga4-chart" role="list" aria-label={`Usuários por dia (${short})`}>
           {days.map((d) => (
             <div
               className="ga4-bar"
