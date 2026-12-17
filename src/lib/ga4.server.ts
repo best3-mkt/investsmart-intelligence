@@ -15,6 +15,7 @@ import {
   reqNum,
   saoPauloToday,
 } from "./ga4";
+import { leadFromRow } from "./leads";
 
 const PROJECT = "investsmart-intelligence";
 const DATASET = "analytics_352116736";
@@ -31,7 +32,8 @@ WITH base AS (
     NET.HOST((SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location' LIMIT 1)) AS dominio,
     (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'engagement_time_msec' LIMIT 1) AS eng,
     (SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'form_id' LIMIT 1) AS form_id,
-    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type' LIMIT 1) AS lead_type
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type' LIMIT 1) AS lead_type,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_ref' LIMIT 1) AS lead_ref
   FROM \`${PROJECT}.${DATASET}.events_*\`
   WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY))
     AND FORMAT_DATE('%Y%m%d', CURRENT_DATE('America/Sao_Paulo'))
@@ -39,26 +41,29 @@ WITH base AS (
 e AS (
   SELECT *,
     (event_name = 'generate_lead' AND IFNULL(form_id, '') != '' AND IFNULL(lead_type, '') != 'teste') AS is_lead,
+    -- O mesmo envio chega duas vezes ao GA4: conta-se o lead_ref, não o evento.
+    COALESCE(lead_ref, CONCAT(IFNULL(user_pseudo_id, 'sem-cookie'), '.', CAST(event_timestamp AS STRING))) AS lead_key,
     CONCAT(user_pseudo_id, '.', CAST(sid AS STRING)) AS sess
   FROM base
 )`;
+const LEADS_DISTINTOS = "COUNT(DISTINCT IF(is_lead, lead_key, NULL))";
 
 const Q_TOTALS = `${BASE}
 SELECT COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes,
-  COUNTIF(event_name = 'page_view') AS page_views, COUNTIF(is_lead) AS leads,
+  COUNTIF(event_name = 'page_view') AS page_views, ${LEADS_DISTINTOS} AS leads,
   MIN(sufixo) AS primeira_tabela, MAX(sufixo) AS ultima_tabela
 FROM e`;
 
 const Q_DAYS = `${BASE}
 SELECT FORMAT_DATE('%Y-%m-%d', DATE(TIMESTAMP_MICROS(event_timestamp), 'America/Sao_Paulo')) AS dia,
-  COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes, COUNTIF(is_lead) AS leads
+  COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes, ${LEADS_DISTINTOS} AS leads
 FROM e GROUP BY dia ORDER BY dia`;
 
 const Q_DOMAINS = `${BASE}
 SELECT dominio, COUNT(DISTINCT user_pseudo_id) AS usuarios, COUNT(DISTINCT sess) AS sessoes,
   COUNTIF(event_name = 'page_view') AS page_views,
   ROUND(SAFE_DIVIDE(SUM(eng), COUNT(DISTINCT user_pseudo_id)) / 1000, 1) AS engajamento_seg,
-  COUNTIF(is_lead) AS leads
+  ${LEADS_DISTINTOS} AS leads
 FROM e WHERE dominio IS NOT NULL AND dominio != ''
 GROUP BY dominio ORDER BY usuarios DESC LIMIT 25`;
 
@@ -268,6 +273,59 @@ JOIN paginas p USING (dominio, pagina)
 ORDER BY p.sessoes_pagina DESC, s.dominio, s.pagina, s.idx
 LIMIT 300`;
 
+// Leads & conversões: uma linha por lead (lead_ref), com a visita da conversão, o primeiro
+// contato e o caminho de páginas até o envio. Sem cookies (user_pseudo_id nulo) só há o
+// próprio evento do envio. patrimonio_faixa é lido se o site passar a enviá-lo.
+export const Q_LEADS = String.raw`
+WITH ev AS (
+  SELECT user_pseudo_id, event_name, event_timestamp,
+    (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS sessao,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_location') AS url,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'page_referrer') AS ref,
+    (SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'form_id') AS form_id,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type') AS lead_type,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_ref') AS lead_ref,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'patrimonio_faixa') AS faixa
+  FROM ${EVENTS}
+  WHERE ${WINDOW}
+),
+leads AS (
+  SELECT
+    COALESCE(lead_ref, CONCAT(IFNULL(user_pseudo_id, 'sem-cookie'), '.', CAST(event_timestamp AS STRING))) AS lead_key,
+    ARRAY_AGG(STRUCT(user_pseudo_id, sessao, event_timestamp AS ts, url, ref, form_id, lead_type, faixa)
+      ORDER BY user_pseudo_id IS NULL, event_timestamp LIMIT 1)[OFFSET(0)] AS l
+  FROM ev
+  WHERE event_name = 'generate_lead' AND IFNULL(form_id, '') != '' AND IFNULL(lead_type, '') != 'teste'
+  GROUP BY lead_key
+),
+toques AS (
+  SELECT user_pseudo_id, sessao, event_timestamp AS ts, event_name, url, ref
+  FROM ev
+  WHERE user_pseudo_id IS NOT NULL AND event_name IN ('session_start', 'page_view') AND url IS NOT NULL
+),
+j AS (
+  SELECT
+    ld.lead_key,
+    FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', TIMESTAMP_MICROS(ld.l.ts)) AS quando,
+    ld.l.form_id, ld.l.lead_type, ld.l.url AS url_lead, ld.l.ref AS ref_lead, ld.l.faixa,
+    ld.l.user_pseudo_id IS NOT NULL AS com_cookies,
+    ARRAY_AGG(STRUCT(t.url, t.ref) ORDER BY t.ts LIMIT 1)[SAFE_OFFSET(0)] AS primeiro,
+    ARRAY_AGG(IF(t.sessao = ld.l.sessao, STRUCT(t.url, t.ref), NULL) IGNORE NULLS ORDER BY t.ts LIMIT 1)[SAFE_OFFSET(0)] AS sessao_lead,
+    STRING_AGG(IF(t.event_name = 'page_view', REGEXP_EXTRACT(t.url, r'^https?://([^?#]*)'), NULL), ' | ' ORDER BY t.ts LIMIT 40) AS caminho,
+    COUNT(DISTINCT t.sessao) AS sessoes,
+    MIN(t.ts) AS primeiro_ts
+  FROM leads ld
+  LEFT JOIN toques t ON t.user_pseudo_id = ld.l.user_pseudo_id AND t.ts <= ld.l.ts
+  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+)
+SELECT lead_key, quando, form_id, lead_type, url_lead, ref_lead, faixa, com_cookies,
+  primeiro.url AS primeiro_url, primeiro.ref AS primeiro_ref,
+  sessao_lead.url AS sessao_url, sessao_lead.ref AS sessao_ref,
+  caminho, sessoes, primeiro_ts
+FROM j
+ORDER BY quando DESC
+LIMIT 500`;
+
 class MissingTables extends Error {}
 class AmbiguousAccess extends Error {}
 
@@ -349,7 +407,11 @@ async function accessToken(clientEmail: string, privateKeyPem: string): Promise<
   return body.access_token;
 }
 
-async function runQuery(token: string, query: string): Promise<Record<string, string | null>[]> {
+async function runQuery(
+  token: string,
+  query: string,
+  maxResults = 100,
+): Promise<Record<string, string | null>[]> {
   const response = await fetch(
     `https://bigquery.googleapis.com/bigquery/v2/projects/${PROJECT}/queries`,
     {
@@ -361,7 +423,7 @@ async function runQuery(token: string, query: string): Promise<Record<string, st
         location: LOCATION,
         maximumBytesBilled: MAX_BYTES_BILLED,
         timeoutMs: 30_000,
-        maxResults: 100,
+        maxResults,
       }),
       signal: AbortSignal.timeout(40_000),
     },
@@ -420,9 +482,10 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
       runQuery(bearer, Q_DWELL_DOMAINS),
       runQuery(bearer, Q_DWELL_PAGES),
     ]);
-    const [scrollPages, sections] = await Promise.all([
+    const [scrollPages, sections, leadRows] = await Promise.all([
       runQuery(bearer, Q_SCROLL_PAGES),
       runQuery(bearer, Q_SECTIONS),
+      runQuery(bearer, Q_LEADS, 500),
     ]);
     const t = totals[0];
     if (!t) throw new Error("O BigQuery não devolveu os totais.");
@@ -547,6 +610,10 @@ export async function readGa4(rawSecret: string | undefined): Promise<Ga4Result>
             ]
           : [],
       ),
+      leads: leadRows.flatMap((row) => {
+        const lead = leadFromRow(row);
+        return lead ? [lead] : [];
+      }),
       readAt: now.toISOString(),
     };
     cached = { at: Date.now(), data };

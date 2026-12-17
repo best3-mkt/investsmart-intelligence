@@ -1,5 +1,7 @@
 // Site & LPs (GA4): tipos e funções puras, seguras para o navegador.
-// Somente números agregados: nenhum identificador individual trafega por aqui.
+// Nenhum nome, e-mail ou telefone trafega por aqui: só agregados e, em `leads`, origem e
+// caminho de cada envio identificados por um trecho do lead_ref aleatório.
+import type { Ga4Lead } from "./leads";
 
 export const GA4_NO_TABLES_MESSAGE =
   "O GA4 ainda não tem tabelas no BigQuery. A exportação diária foi ligada em 15/12/2026; os números aparecem quando chegar a primeira tabela.";
@@ -9,7 +11,7 @@ export const GA4_WINDOW_DAYS = 30;
  * Versão do formato da resposta, enviada na URL do GET. Aumente sempre que mudar
  * campos de Ga4Data: a URL nova impede que caches devolvam o formato anterior.
  */
-export const GA4_SCHEMA_VERSION = 2;
+export const GA4_SCHEMA_VERSION = 3;
 export const GA4_CACHE_MS = 15 * 60 * 1000;
 
 export interface Ga4Totals {
@@ -102,6 +104,8 @@ export interface Ga4Data {
   dwellPages: Ga4DwellPage[];
   scrollPages: Ga4ScrollPage[];
   sections: Ga4SectionRow[];
+  /** Um item por lead (lead_ref), com origem e caminho; ver src/lib/leads.ts. */
+  leads: Ga4Lead[];
   readAt: string;
 }
 export type Ga4Result =
@@ -232,6 +236,7 @@ export function normalizeGa4Data(data: Ga4Data): Ga4Data {
     dwellPages: list(data.dwellPages),
     scrollPages: list(data.scrollPages),
     sections: list(data.sections),
+    leads: list(data.leads),
   };
 }
 

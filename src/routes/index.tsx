@@ -1,8 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { BarChart3, Compass, ListFilter, MapPinned, TrendingUp, Megaphone } from "lucide-react";
+import {
+  BarChart3,
+  Compass,
+  ListFilter,
+  MapPinned,
+  TrendingUp,
+  Megaphone,
+  Target,
+} from "lucide-react";
 import { Ga4Page, type Ga4State } from "@/components/Ga4Page";
+import { LeadsPage } from "@/components/LeadsPage";
 import { getGa4Overview } from "@/lib/ga4.functions";
 import { GA4_SCHEMA_VERSION } from "@/lib/ga4";
 import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
@@ -40,7 +49,7 @@ export const Route = createFileRoute("/")({
   component: App,
 });
 
-type View = "explore" | "radar" | "ranking" | "compare" | "ads" | "ga4";
+type View = "explore" | "radar" | "ranking" | "compare" | "ads" | "ga4" | "leads";
 const NAV: [View, string][] = [
   ["explore", "Mais buscados por UF"],
   ["radar", "Tendências por UF"],
@@ -48,6 +57,7 @@ const NAV: [View, string][] = [
   ["compare", "Comparar Estados"],
   ["ads", "Anúncios de concorrentes"],
   ["ga4", "Site & LPs (GA4)"],
+  ["leads", "Leads & conversões"],
 ];
 
 const MOBILE_NAV = [
@@ -57,6 +67,7 @@ const MOBILE_NAV = [
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
   { value: "ads" as View, label: "Concorrentes", Icon: Megaphone },
   { value: "ga4" as View, label: "GA4", Icon: BarChart3 },
+  { value: "leads" as View, label: "Leads", Icon: Target },
 ];
 
 function App() {
@@ -159,7 +170,7 @@ function App() {
   );
   useEffect(() => {
     // Consulta o BigQuery só quando a aba é aberta pela primeira vez.
-    if (view !== "ga4" || ga4Requested.current) return;
+    if ((view !== "ga4" && view !== "leads") || ga4Requested.current) return;
     ga4Requested.current = true;
     void loadGa4();
   }, [view, loadGa4]);
@@ -221,6 +232,12 @@ function App() {
       "LPs (GA4)",
       "Números agregados do site investsmart.com.br e das landing pages: últimos 30 dias, ou o período já exportado do GA4, se for menor.",
     ],
+    leads: [
+      "Google Analytics 4 · BigQuery",
+      "LEADS &",
+      "CONVERSÕES",
+      "Formulários e landing pages que mais converteram, com a origem, a campanha (UTM) e o caminho de cada lead pelo site.",
+    ],
   };
   const title = titles[view];
   const health = !feedSt.feed
@@ -274,10 +291,13 @@ function App() {
         </div>
         <div className="top-meta">
           <span
-            className={"env " + (view === "ga4" ? ga4Health : view === "ads" ? adsHealth : health)}
+            className={
+              "env " +
+              (view === "ga4" || view === "leads" ? ga4Health : view === "ads" ? adsHealth : health)
+            }
           >
             <i className="dot" aria-hidden="true" />
-            {view === "ga4"
+            {view === "ga4" || view === "leads"
               ? ga4Label
               : view === "ads"
                 ? adsLabel
@@ -327,7 +347,9 @@ function App() {
               </div>
               <div className="head-tools">
                 {view === "ads" && <VerifyBtn st={adsSt} onClick={() => void loadAds(true)} />}
-                {view === "ga4" && <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />}
+                {(view === "ga4" || view === "leads") && (
+                  <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />
+                )}
                 {(view === "explore" || view === "radar") && (
                   <VerifyBtn
                     st={{ loading: false, error: null }}
@@ -368,6 +390,7 @@ function App() {
             )}
             {view === "ads" && <CompetitorAdsPage st={adsSt} onRetry={() => void loadAds(true)} />}
             {view === "ga4" && <Ga4Page st={ga4St} onRetry={() => void loadGa4(true)} />}
+            {view === "leads" && <LeadsPage st={ga4St} onRetry={() => void loadGa4(true)} />}
           </section>
           <footer className="footer">
             <span>INVESTSMART · INTELIGÊNCIA DE BUSCAS</span>

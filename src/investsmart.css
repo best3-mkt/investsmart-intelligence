@@ -2371,3 +2371,18 @@ header.top {
   .mobile-tabbar { padding-inline: 2px; }
   .mobile-tab { padding-inline: 0; font-size: 8.5px; letter-spacing: -.1px; }
 }
+
+/* Leads & conversões */
+.lead-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1050px) { .lead-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lead-touch { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-width: 170px; }
+.lead-touch small { color: #847a8c; font-size: 10px; word-break: break-all; }
+.lead-utm { font-size: 10px; background: #f4effb; color: #4e2582; border-radius: 6px; padding: 2px 6px; word-break: break-all; }
+.lead-page { color: #847a8c; font-size: 10px; word-break: break-all; }
+.lead-path { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; min-width: 220px; max-width: 420px; }
+.lead-path li { font-size: 10px; background: #f6f4f9; border: 1px solid #ebe6f1; border-radius: 6px; padding: 2px 6px; position: relative; }
+.lead-path li + li::before { content: "\2192"; color: #b2a6be; margin-right: 4px; }
+.lead-path li.gap { background: transparent; border-style: dashed; color: #8d8296; }
+.lead-bar { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+.lead-bar i { display: block; height: 8px; border-radius: 6px; background: linear-gradient(90deg, #4e2582, #9966ff); min-width: 4px; }
+.lead-table td { vertical-align: top; }

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -81,7 +81,7 @@ const tipMarco = (marco: number) =>
   `Percentual de visitas a esta página que rolaram até pelo menos ${marco}% da altura.`;
 
 /** Ícone de explicação: abre ao passar o mouse, ao receber foco e ao tocar. */
-function Info({ label, text }: { label: string; text: string }) {
+export function Info({ label, text }: { label: string; text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
@@ -105,7 +105,7 @@ function Info({ label, text }: { label: string; text: string }) {
   );
 }
 
-function Th({ label, tip }: { label: string; tip: string }) {
+export function Th({ label, tip }: { label: string; tip: string }) {
   return (
     <th>
       <span className="ga4-th">
@@ -323,6 +323,25 @@ function StateBox({
 }
 
 export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) {
+  return (
+    <Ga4Shell
+      st={st}
+      onRetry={onRetry}
+      render={(data, rereadFailed) => <Ga4Content data={data} rereadFailed={rereadFailed} />}
+    />
+  );
+}
+
+/** Estados de carregamento/erro comuns às telas que leem o GA4 pelo servidor. */
+export function Ga4Shell({
+  st,
+  onRetry,
+  render,
+}: {
+  st: Ga4State;
+  onRetry: () => void;
+  render: (data: Ga4Data, rereadFailed: boolean) => ReactNode;
+}) {
   const result = st.result;
   if (!result) {
     return st.loading || !st.error ? (
@@ -369,7 +388,7 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
     );
   return (
     <TooltipProvider delayDuration={120}>
-      <Ga4Content data={normalizeGa4Data(result.data)} rereadFailed={Boolean(st.error)} />
+      {render(normalizeGa4Data(result.data), Boolean(st.error))}
     </TooltipProvider>
   );
 }

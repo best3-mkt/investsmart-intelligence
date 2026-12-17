@@ -1,0 +1,446 @@
+import { useMemo, useState } from "react";
+import { Ga4Shell, Info, Th, type Ga4State } from "@/components/Ga4Page";
+import { type Ga4Data, periodPhrase, periodShort, resolvePeriod } from "@/lib/ga4";
+import {
+  type CanalGrupo,
+  type Ga4Lead,
+  type LeadTouch,
+  GRUPO_LABEL,
+  formName,
+  leadOrigin,
+  leadsByChannel,
+  summarizeForms,
+  utmLabel,
+} from "@/lib/leads";
+
+const nf = new Intl.NumberFormat("pt-BR");
+const brl = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+  maximumFractionDigits: 0,
+});
+const fmtDate = (iso: string) =>
+  new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "short",
+    timeZone: "America/Sao_Paulo",
+  }).format(new Date(iso));
+
+const TIP = {
+  leads:
+    "Formulários enviados e aceitos pelo site (evento generate_lead), contados uma vez por envio. Testes ficam de fora. A contagem oficial continua sendo o CRM.",
+  formulario: "Formulário do site que recebeu o envio.",
+  pagina:
+    "Página onde o formulário foi enviado. Nas LPs de filial (/escritorio/…), o nome da filial vem do endereço.",
+  ultima: "Data do envio mais recente nesta combinação de formulário e página.",
+  patrimonio:
+    "Média estimada pelo ponto médio da faixa escolhida no formulário (ex.: 'De R$100 mil a R$300 mil' = R$200 mil; 'Acima de R$1 milhão' conta como R$1 milhão). 'Não tenho capital' fica fora da média.",
+  origemPrincipal:
+    "Canal mais comum entre os leads: primeiro contato para quem aceitou cookies, ou a visita em que enviou o formulário.",
+  mix: "Quantos leads vieram de mídia paga (Google/Meta Ads), de campanha com UTM, de orgânico (busca, redes, indicação) ou direto.",
+  primeiro:
+    "Primeira visita registrada da pessoa no período: canal e UTMs do link de entrada. Só existe para quem aceitou cookies.",
+  conversao:
+    "Visita em que o formulário foi enviado: canal, UTMs e página de entrada dessa visita.",
+  caminho:
+    "Páginas vistas até o envio, em ordem (sem repetições seguidas). Para quem recusou cookies, só a página do envio.",
+  sessoes: "Quantas visitas a pessoa fez até enviar o formulário.",
+  dias: "Dias entre a primeira visita registrada e o envio.",
+  id: "Início do código do envio (lead_ref). Permite achar o mesmo envio no registro de formulários do site.",
+  cookies:
+    "Quem recusa cookies é medido sem identificador: o envio é contado, mas não há primeiro contato nem caminho.",
+};
+
+const GRUPO_CLASS: Record<CanalGrupo, string> = {
+  pago: "hot",
+  campanha: "warm",
+  organico: "cold",
+  direto: "unknown",
+};
+
+type Ordem = "leads" | "recente";
+
+function TouchCell({ t, vazio }: { t: LeadTouch | null; vazio: string }) {
+  if (!t) return <span className="ads-small">{vazio}</span>;
+  const utm = utmLabel(t);
+  return (
+    <span className="lead-touch">
+      <span className={"heat-pill " + GRUPO_CLASS[t.grupo]}>{t.canal}</span>
+      {utm && <code className="lead-utm">{utm}</code>}
+      {t.content && <small>conteúdo: {t.content}</small>}
+      {t.term && <small>termo: {t.term}</small>}
+      {t.referencia && !utm && <small>via {t.referencia}</small>}
+      {t.landing && <small>entrada: {t.landing}</small>}
+    </span>
+  );
+}
+
+function Caminho({ pages }: { pages: string[] }) {
+  const max = 8;
+  const shown = pages.length > max ? [...pages.slice(0, 3), "…", ...pages.slice(-4)] : pages;
+  return (
+    <ol className="lead-path">
+      {shown.map((p, i) => (
+        <li key={`${i}-${p}`} className={p === "…" ? "gap" : undefined}>
+          {p === "…" ? `+${pages.length - 7}` : p.replace(/^investsmart\.com\.br/, "")}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
+  const { period } = resolvePeriod(data);
+  const all = data.leads;
+  const [form, setForm] = useState("");
+  const [soFiliais, setSoFiliais] = useState(false);
+  const [grupo, setGrupo] = useState<CanalGrupo | "">("");
+  const [ordem, setOrdem] = useState<Ordem>("leads");
+
+  const forms = useMemo(() => [...new Set(all.map((l) => l.formId))].sort(), [all]);
+  const leads = useMemo(
+    () =>
+      all.filter(
+        (l) =>
+          (!form || l.formId === form) &&
+          (!soFiliais || l.filial) &&
+          (!grupo || leadOrigin(l).grupo === grupo),
+      ),
+    [all, form, soFiliais, grupo],
+  );
+  const resumo = useMemo(() => {
+    const rows = summarizeForms(leads);
+    return ordem === "recente" ? [...rows].sort((a, b) => b.ultima.localeCompare(a.ultima)) : rows;
+  }, [leads, ordem]);
+  const canais = useMemo(() => leadsByChannel(leads), [leads]);
+  const maxLeads = Math.max(1, ...resumo.map((r) => r.leads));
+  const maxCanal = Math.max(1, ...canais.map((c) => c.leads));
+
+  const ultima = leads
+    .map((l) => l.quando)
+    .sort()
+    .at(-1);
+  const comCookies = leads.filter((l) => l.comCookies).length;
+  const valores = leads.map((l) => l.patrimonioEstimado).filter((v): v is number => v != null);
+  const patrimonioMedio = valores.length
+    ? Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)
+    : null;
+  const semFaixa = all.every((l) => !l.faixa);
+  const short = periodShort(period);
+
+  const cards: [string, string, string, string][] = [
+    ["Leads", nf.format(leads.length), short, TIP.leads],
+    [
+      "Formulários / LPs com conversão",
+      nf.format(resumo.length),
+      `${nf.format(new Set(leads.map((l) => l.formId)).size)} formulários`,
+      TIP.pagina,
+    ],
+    ["Última conversão", ultima ? fmtDate(ultima) : "—", "envio mais recente", TIP.ultima],
+    [
+      "Patrimônio médio informado",
+      patrimonioMedio != null ? brl.format(patrimonioMedio) : "Não coletado",
+      patrimonioMedio != null
+        ? `estimado em ${nf.format(valores.length)} leads`
+        : "a faixa não chega ao GA4",
+      TIP.patrimonio,
+    ],
+    [
+      "Leads com trajetória completa",
+      `${nf.format(comCookies)} de ${nf.format(leads.length)}`,
+      "aceitaram cookies",
+      TIP.cookies,
+    ],
+  ];
+
+  return (
+    <>
+      {rereadFailed && (
+        <div className="notice">
+          <span>
+            <strong>Falha na releitura:</strong> exibindo a última leitura real.
+          </span>
+          <span className="flag">ÚLTIMA LEITURA</span>
+        </div>
+      )}
+      {!period.completo && period.inicio && (
+        <div className="notice stale" role="status">
+          <span>
+            <strong>Período parcial:</strong> a exportação do GA4 começou em{" "}
+            {period.inicio.slice(8, 10)}/{period.inicio.slice(5, 7)}. Os leads abaixo cobrem só{" "}
+            {short}; envios anteriores estão apenas no registro de formulários do site.
+          </span>
+          <span className="flag">{short.toUpperCase()}</span>
+        </div>
+      )}
+      {semFaixa && (
+        <div className="notice">
+          <span>
+            <strong>Patrimônio informado:</strong> a faixa escolhida no formulário fica só no
+            registro do site e não é enviada ao GA4. A média aparece aqui automaticamente quando o
+            envio do formulário passar a incluir o parâmetro <code>patrimonio_faixa</code>.
+          </span>
+          <span className="flag">NÃO COLETADO</span>
+        </div>
+      )}
+
+      <p className="ga4-lead">
+        {periodPhrase(period)}, foram <strong>{nf.format(all.length)}</strong> leads em{" "}
+        <strong>{nf.format(summarizeForms(all).length)}</strong> combinações de formulário e página.
+      </p>
+
+      <div className="filters">
+        <div className="filter">
+          <label htmlFor="lead-form">Formulário</label>
+          <select
+            className="field"
+            id="lead-form"
+            value={form}
+            onChange={(e) => setForm(e.target.value)}
+          >
+            <option value="">Todos os formulários</option>
+            {forms.map((f) => (
+              <option key={f} value={f}>
+                {formName(f)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-grupo">Origem</label>
+          <select
+            className="field"
+            id="lead-grupo"
+            value={grupo}
+            onChange={(e) => setGrupo(e.target.value as CanalGrupo | "")}
+          >
+            <option value="">Todas as origens</option>
+            {(Object.keys(GRUPO_LABEL) as CanalGrupo[]).map((g) => (
+              <option key={g} value={g}>
+                {GRUPO_LABEL[g]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-ordem">Ordenar</label>
+          <select
+            className="field"
+            id="lead-ordem"
+            value={ordem}
+            onChange={(e) => setOrdem(e.target.value as Ordem)}
+          >
+            <option value="leads">Mais conversões</option>
+            <option value="recente">Conversão mais recente</option>
+          </select>
+        </div>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={soFiliais}
+            onChange={(e) => setSoFiliais(e.target.checked)}
+          />
+          Só LPs de filiais
+        </label>
+      </div>
+
+      <div className="kpis lead-kpis">
+        {cards.map(([label, value, caption, tip]) => (
+          <div className="kpi" key={label}>
+            <div className="kpi-label ga4-th">
+              {label}
+              <Info label={label} text={tip} />
+            </div>
+            <div className="kpi-value">{value}</div>
+            <div className="kpi-caption">{caption}</div>
+          </div>
+        ))}
+      </div>
+
+      <article className="card ads-block">
+        <div className="card-head">
+          <div>
+            <div className="card-title">Formulários e landing pages que mais converteram</div>
+            <div className="card-sub">
+              Cada linha é um formulário numa página. Nas LPs de filial, o nome da filial vem do
+              endereço.
+            </div>
+          </div>
+          <span className="tag">{resumo.length} COMBINAÇÕES</span>
+        </div>
+        <div className="table-container ads-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <Th label="Formulário" tip={TIP.formulario} />
+                <Th label="Landing page / filial" tip={TIP.pagina} />
+                <Th label="Leads" tip={TIP.leads} />
+                <Th label="Última conversão" tip={TIP.ultima} />
+                <Th label="Patrimônio médio" tip={TIP.patrimonio} />
+                <Th label="Origem principal" tip={TIP.origemPrincipal} />
+                <Th label="Pago · UTM · Orgânico · Direto" tip={TIP.mix} />
+              </tr>
+            </thead>
+            <tbody>
+              {resumo.length === 0 && (
+                <tr>
+                  <td className="empty" colSpan={8}>
+                    Nenhum lead com estes filtros no período.
+                  </td>
+                </tr>
+              )}
+              {resumo.map((r, i) => (
+                <tr key={`${r.formId}|${r.pagina}`}>
+                  <td data-label="#">{i + 1}</td>
+                  <td data-label="Formulário">
+                    <strong>{r.formName}</strong>
+                  </td>
+                  <td data-label="Landing page / filial">
+                    {r.filial && <span className="mini-pill hot">Filial {r.filial}</span>}{" "}
+                    <small className="lead-page">{r.pagina}</small>
+                  </td>
+                  <td data-label="Leads">
+                    <span className="lead-bar">
+                      <i style={{ width: `${(r.leads / maxLeads) * 100}%` }} />
+                      <strong>{nf.format(r.leads)}</strong>
+                    </span>
+                  </td>
+                  <td data-label="Última conversão">{fmtDate(r.ultima)}</td>
+                  <td data-label="Patrimônio médio">
+                    {r.patrimonioMedio != null ? (
+                      <>
+                        {brl.format(r.patrimonioMedio)}
+                        <small className="ads-small"> ({r.comPatrimonio} com faixa)</small>
+                      </>
+                    ) : (
+                      <span className="ads-small">Não coletado</span>
+                    )}
+                  </td>
+                  <td data-label="Origem principal">{r.canalPrincipal}</td>
+                  <td data-label="Pago · UTM · Orgânico · Direto">
+                    {r.porGrupo.pago} · {r.porGrupo.campanha} · {r.porGrupo.organico} ·{" "}
+                    {r.porGrupo.direto}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article className="card ads-block">
+        <div className="card-head">
+          <div>
+            <div className="card-title ga4-th">
+              De onde vieram os leads
+              <Info label="De onde vieram os leads" text={TIP.origemPrincipal} />
+            </div>
+            <div className="card-sub">
+              Campanhas aparecem pela UTM ou pelo clique do anúncio (gclid/fbclid); sem isso, a
+              origem é busca, rede social, indicação ou direto.
+            </div>
+          </div>
+          <span className="tag">{canais.length} CANAIS</span>
+        </div>
+        <div className="ga4-hbars">
+          {canais.length === 0 && <p className="ads-small">Nenhum lead com estes filtros.</p>}
+          {canais.map((c) => (
+            <div className="ga4-hbar" key={c.canal}>
+              <span className="ga4-hbar-name">
+                {c.canal} <small className="ads-small">· {GRUPO_LABEL[c.grupo]}</small>
+              </span>
+              <span className="ga4-hbar-track" aria-hidden="true">
+                <i style={{ width: `${(c.leads / maxCanal) * 100}%` }} />
+              </span>
+              <strong>{nf.format(c.leads)}</strong>
+            </div>
+          ))}
+        </div>
+      </article>
+
+      <article className="card ads-block">
+        <div className="card-head">
+          <div>
+            <div className="card-title">Trajetória de cada lead</div>
+            <div className="card-sub">
+              Do primeiro contato ao envio: canal, campanha (UTM), página de entrada e páginas
+              vistas. Sem nome, e-mail ou telefone.
+            </div>
+          </div>
+          <span className="tag">{leads.length} LEADS</span>
+        </div>
+        <div className="table-container ads-scroll">
+          <table className="lead-table">
+            <thead>
+              <tr>
+                <Th label="Data" tip={TIP.ultima} />
+                <Th label="Formulário / página" tip={TIP.pagina} />
+                <Th label="Patrimônio" tip={TIP.patrimonio} />
+                <Th label="Primeiro contato" tip={TIP.primeiro} />
+                <Th label="Visita da conversão" tip={TIP.conversao} />
+                <Th label="Caminho até o envio" tip={TIP.caminho} />
+                <Th label="Visitas" tip={TIP.sessoes} />
+                <Th label="Dias" tip={TIP.dias} />
+                <Th label="Código" tip={TIP.id} />
+              </tr>
+            </thead>
+            <tbody>
+              {leads.length === 0 && (
+                <tr>
+                  <td className="empty" colSpan={9}>
+                    Nenhum lead com estes filtros no período.
+                  </td>
+                </tr>
+              )}
+              {[...leads]
+                .sort((a, b) => b.quando.localeCompare(a.quando))
+                .map((l: Ga4Lead) => (
+                  <tr key={l.id + l.quando}>
+                    <td data-label="Data">{fmtDate(l.quando)}</td>
+                    <td data-label="Formulário / página">
+                      <strong>{formName(l.formId)}</strong>
+                      {l.filial && (
+                        <>
+                          <br />
+                          <span className="mini-pill hot">Filial {l.filial}</span>
+                        </>
+                      )}
+                      <br />
+                      <small className="lead-page">{l.pagina}</small>
+                    </td>
+                    <td data-label="Patrimônio">
+                      {l.faixa ?? <span className="ads-small">Não coletado</span>}
+                    </td>
+                    <td data-label="Primeiro contato">
+                      <TouchCell t={l.primeiroContato} vazio="Sem cookies: não registrado" />
+                    </td>
+                    <td data-label="Visita da conversão">
+                      <TouchCell t={l.sessaoConversao} vazio="—" />
+                    </td>
+                    <td data-label="Caminho até o envio">
+                      <Caminho pages={l.caminho} />
+                    </td>
+                    <td data-label="Visitas">{l.sessoes ?? "—"}</td>
+                    <td data-label="Dias">{l.diasAteConverter ?? "—"}</td>
+                    <td data-label="Código">
+                      <code>{l.id}</code>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </>
+  );
+}
+
+export function LeadsPage({ st, onRetry }: { st: Ga4State; onRetry: () => void }) {
+  return (
+    <Ga4Shell
+      st={st}
+      onRetry={onRetry}
+      render={(data, rereadFailed) => <LeadsContent data={data} rereadFailed={rereadFailed} />}
+    />
+  );
+}
