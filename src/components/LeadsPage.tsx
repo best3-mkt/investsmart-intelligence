@@ -13,6 +13,13 @@ import {
   summarizeForms,
   utmLabel,
   FAIXA_ORDEM,
+  type LeadFilters,
+  type PeriodoPreset,
+  campanhasDoLead,
+  filterLeads,
+  leadDay,
+  leadsToCsv,
+  presetRange,
 } from "@/lib/leads";
 
 const nf = new Intl.NumberFormat("pt-BR");
@@ -233,18 +240,80 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
   const [soFiliais, setSoFiliais] = useState(false);
   const [grupo, setGrupo] = useState<CanalGrupo | "">("");
   const [ordem, setOrdem] = useState<Ordem>("leads");
+  const [preset, setPreset] = useState<PeriodoPreset>("tudo");
+  const [de, setDe] = useState("");
+  const [ate, setAte] = useState("");
+  const [filial, setFilial] = useState("");
+  const [faixa, setFaixa] = useState("");
+  const [conta, setConta] = useState("");
+  const [canal, setCanal] = useState("");
+  const [campanha, setCampanha] = useState("");
 
+  const hoje = leadDay(new Date().toISOString());
+  const range = presetRange(preset, hoje, { de, ate });
+  const filtros: LeadFilters = {
+    de: range.de,
+    ate: range.ate,
+    form,
+    filial,
+    faixa,
+    conta,
+    grupo,
+    canal,
+    campanha,
+    soFiliais,
+  };
   const forms = useMemo(() => [...new Set(all.map((l) => l.formId))].sort(), [all]);
-  const leads = useMemo(
+  const filiaisOpc = useMemo(
     () =>
-      all.filter(
-        (l) =>
-          (!form || l.formId === form) &&
-          (!soFiliais || l.filial) &&
-          (!grupo || leadOrigin(l).grupo === grupo),
+      [...new Set(all.map((l) => l.filial).filter((f): f is string => !!f))].sort((a, b) =>
+        a.localeCompare(b, "pt-BR"),
       ),
-    [all, form, soFiliais, grupo],
+    [all],
   );
+  const canaisOpc = useMemo(() => [...new Set(all.map((l) => leadOrigin(l).canal))].sort(), [all]);
+  const campanhasOpc = useMemo(
+    () => [...new Set(all.flatMap(campanhasDoLead))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    [all],
+  );
+  // Até 500 leads: filtrar a cada render é barato e mantém tudo em sincronia.
+  const leads = filterLeads(all, filtros);
+  const filtrosAtivos = [
+    range.de || range.ate,
+    form,
+    filial,
+    faixa,
+    conta,
+    grupo,
+    canal,
+    campanha,
+    soFiliais,
+  ].filter(Boolean).length;
+  const limpar = () => {
+    setPreset("tudo");
+    setDe("");
+    setAte("");
+    setForm("");
+    setFilial("");
+    setFaixa("");
+    setConta("");
+    setGrupo("");
+    setCanal("");
+    setCampanha("");
+    setSoFiliais(false);
+  };
+  const baixar = () => {
+    const blob = new Blob([leadsToCsv(leads)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const sufixo = range.de || range.ate ? `_${range.de || "inicio"}_a_${range.ate || hoje}` : "";
+    a.href = url;
+    a.download = `leads-investsmart${sufixo}_${hoje}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const resumo = useMemo(() => {
     const rows = summarizeForms(leads);
     return ordem === "recente" ? [...rows].sort((a, b) => b.ultima.localeCompare(a.ultima)) : rows;
@@ -327,7 +396,130 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
         <strong>{nf.format(summarizeForms(all).length)}</strong> combinações de formulário e página.
       </p>
 
-      <div className="filters">
+      <div className="filters lead-filters">
+        <div className="filter">
+          <label htmlFor="lead-periodo">Data da conversão</label>
+          <select
+            className="field"
+            id="lead-periodo"
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as PeriodoPreset)}
+          >
+            <option value="tudo">Todo o período</option>
+            <option value="hoje">Hoje</option>
+            <option value="ontem">Ontem</option>
+            <option value="7d">Últimos 7 dias</option>
+            <option value="30d">Últimos 30 dias</option>
+            <option value="custom">Escolher datas…</option>
+          </select>
+        </div>
+        {preset === "custom" && (
+          <>
+            <div className="filter">
+              <label htmlFor="lead-de">De</label>
+              <input
+                className="field"
+                id="lead-de"
+                type="date"
+                value={de}
+                max={ate || hoje}
+                onChange={(e) => setDe(e.target.value)}
+              />
+            </div>
+            <div className="filter">
+              <label htmlFor="lead-ate">Até</label>
+              <input
+                className="field"
+                id="lead-ate"
+                type="date"
+                value={ate}
+                min={de || undefined}
+                max={hoje}
+                onChange={(e) => setAte(e.target.value)}
+              />
+            </div>
+          </>
+        )}
+        <div className="filter">
+          <label htmlFor="lead-filial">Filial</label>
+          <select
+            className="field"
+            id="lead-filial"
+            value={filial}
+            onChange={(e) => setFilial(e.target.value)}
+          >
+            <option value="">Todas as filiais e páginas</option>
+            {filiaisOpc.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-faixa">Faixa de patrimônio</label>
+          <select
+            className="field"
+            id="lead-faixa"
+            value={faixa}
+            onChange={(e) => setFaixa(e.target.value)}
+          >
+            <option value="">Todas as faixas</option>
+            {FAIXA_ORDEM.map((fx) => (
+              <option key={fx} value={fx}>
+                {fx}
+              </option>
+            ))}
+            <option value="sem-faixa">Sem faixa informada</option>
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-conta">Conta XP</label>
+          <select
+            className="field"
+            id="lead-conta"
+            value={conta}
+            onChange={(e) => setConta(e.target.value)}
+          >
+            <option value="">Todos</option>
+            <option value="sim">Já tem conta XP</option>
+            <option value="nao">Ainda não tem conta</option>
+            <option value="sem-info">Sem informação</option>
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-canal">Canal</label>
+          <select
+            className="field"
+            id="lead-canal"
+            value={canal}
+            onChange={(e) => setCanal(e.target.value)}
+          >
+            <option value="">Todos os canais</option>
+            {canaisOpc.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filter">
+          <label htmlFor="lead-campanha">Campanha (utm_campaign)</label>
+          <select
+            className="field"
+            id="lead-campanha"
+            value={campanha}
+            onChange={(e) => setCampanha(e.target.value)}
+          >
+            <option value="">Todas</option>
+            {campanhasOpc.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            <option value="sem-campanha">Sem utm_campaign</option>
+          </select>
+        </div>
         <div className="filter">
           <label htmlFor="lead-form">Formulário</label>
           <select
@@ -380,6 +572,30 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
           />
           Só LPs de filiais
         </label>
+      </div>
+
+      <div className="lead-actions">
+        <span className="ads-small">
+          {filtrosAtivos > 0
+            ? `${nf.format(leads.length)} de ${nf.format(all.length)} leads com ${filtrosAtivos} ${filtrosAtivos === 1 ? "filtro" : "filtros"}`
+            : `${nf.format(all.length)} leads, sem filtros`}
+          {(range.de || range.ate) &&
+            ` · ${range.de ? range.de.split("-").reverse().join("/") : "início"} a ${(range.ate || hoje).split("-").reverse().join("/")}`}
+        </span>
+        {filtrosAtivos > 0 && (
+          <button type="button" className="btn" onClick={limpar}>
+            Limpar filtros
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn lead-download"
+          onClick={baixar}
+          disabled={leads.length === 0}
+          title="Planilha com os leads que aparecem com os filtros atuais. Sem nome, e-mail ou telefone: use o código do envio para achar o lead no WordPress."
+        >
+          ⬇ Baixar leads (planilha)
+        </button>
       </div>
 
       <div className="kpis lead-kpis">

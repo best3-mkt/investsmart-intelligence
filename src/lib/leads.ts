@@ -358,3 +358,186 @@ export function summarizeFiliais(leads: Ga4Lead[]): FilialSummary[] {
     })
     .sort((a, b) => b.leads - a.leads || b.ultima.localeCompare(a.ultima));
 }
+
+// ---------- Filtros por data e por dados da conversão ----------
+
+/** Data (AAAA-MM-DD) do envio no fuso de São Paulo. */
+export function leadDay(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+export type PeriodoPreset = "tudo" | "hoje" | "ontem" | "7d" | "30d" | "custom";
+
+/** Intervalo [de, ate] (AAAA-MM-DD, inclusivo) de um atalho, contado a partir de hoje em SP. */
+export function presetRange(
+  preset: PeriodoPreset,
+  hoje: string,
+  custom: { de: string; ate: string } = { de: "", ate: "" },
+): { de: string; ate: string } {
+  const menos = (n: number) =>
+    new Date(Date.parse(hoje + "T00:00:00Z") - n * 86_400_000).toISOString().slice(0, 10);
+  switch (preset) {
+    case "hoje":
+      return { de: hoje, ate: hoje };
+    case "ontem":
+      return { de: menos(1), ate: menos(1) };
+    case "7d":
+      return { de: menos(6), ate: hoje };
+    case "30d":
+      return { de: menos(29), ate: hoje };
+    case "custom":
+      return custom;
+    default:
+      return { de: "", ate: "" };
+  }
+}
+
+export interface LeadFilters {
+  de?: string;
+  ate?: string;
+  form?: string;
+  filial?: string;
+  /** Faixa canônica, "sem-faixa" para leads sem faixa informada. */
+  faixa?: string;
+  /** "sim" | "nao" | "sem-info" */
+  conta?: string;
+  grupo?: CanalGrupo | "";
+  canal?: string;
+  /** utm_campaign do primeiro contato ou da visita da conversão; "sem-campanha" = sem utm_campaign. */
+  campanha?: string;
+  soFiliais?: boolean;
+}
+
+export const campanhasDoLead = (l: Ga4Lead): string[] => [
+  ...new Set(
+    [l.primeiroContato?.campaign, l.sessaoConversao.campaign].filter((c): c is string => !!c),
+  ),
+];
+
+export function filterLeads(leads: Ga4Lead[], f: LeadFilters): Ga4Lead[] {
+  return leads.filter((l) => {
+    const dia = leadDay(l.quando);
+    if (f.de && dia < f.de) return false;
+    if (f.ate && dia > f.ate) return false;
+    if (f.form && l.formId !== f.form) return false;
+    if (f.soFiliais && !l.filial) return false;
+    if (f.filial && l.filial !== f.filial) return false;
+    if (f.faixa) {
+      const fx = faixaCanonica(l.faixa);
+      if (f.faixa === "sem-faixa" ? fx != null : fx !== f.faixa) return false;
+    }
+    if (f.conta) {
+      const c = temContaXp(l.contaXp);
+      if ((f.conta === "sim" && c !== true) || (f.conta === "nao" && c !== false)) return false;
+      if (f.conta === "sem-info" && c != null) return false;
+    }
+    const origem = leadOrigin(l);
+    if (f.grupo && origem.grupo !== f.grupo) return false;
+    if (f.canal && origem.canal !== f.canal) return false;
+    if (f.campanha) {
+      const cs = campanhasDoLead(l);
+      if (f.campanha === "sem-campanha" ? cs.length > 0 : !cs.includes(f.campanha)) return false;
+    }
+    return true;
+  });
+}
+
+// ---------- Planilha (CSV para Excel) ----------
+
+/** Aspas e proteção contra fórmula (valores vindos de UTM são controlados por terceiros). */
+export function csvCell(v: string | number | boolean | null | undefined): string {
+  if (v == null) return "";
+  let s = String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const horaSP = (iso: string) =>
+  new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+const diaBR = (iso: string) => leadDay(iso).split("-").reverse().join("/");
+
+export const CSV_COLUNAS = [
+  "Data",
+  "Hora",
+  "Formulário",
+  "Página do envio",
+  "Filial",
+  "Faixa de patrimônio",
+  "Patrimônio estimado (R$)",
+  "Conta XP",
+  "Origem (grupo)",
+  "Origem (canal)",
+  "1º contato: canal",
+  "1º contato: utm_source",
+  "1º contato: utm_medium",
+  "1º contato: utm_campaign",
+  "1º contato: utm_content",
+  "1º contato: utm_term",
+  "1º contato: página de entrada",
+  "1º contato: referência",
+  "Conversão: canal",
+  "Conversão: utm_source",
+  "Conversão: utm_medium",
+  "Conversão: utm_campaign",
+  "Conversão: utm_content",
+  "Conversão: utm_term",
+  "Conversão: página de entrada",
+  "Conversão: referência",
+  "Caminho até o envio",
+  "Visitas",
+  "Dias até converter",
+  "Aceitou cookies",
+  "Código do envio",
+] as const;
+
+const touchCols = (t: LeadTouch | null) => [
+  t?.canal,
+  t?.source,
+  t?.medium,
+  t?.campaign,
+  t?.content,
+  t?.term,
+  t?.landing,
+  t?.referencia,
+];
+
+/** CSV separado por ";" com BOM, que o Excel em português abre com acentos certos. */
+export function leadsToCsv(leads: Ga4Lead[]): string {
+  const linhas = [...leads]
+    .sort((a, b) => b.quando.localeCompare(a.quando))
+    .map((l) => {
+      const o = leadOrigin(l);
+      const conta = temContaXp(l.contaXp);
+      return [
+        diaBR(l.quando),
+        horaSP(l.quando),
+        formName(l.formId),
+        l.pagina,
+        l.filial,
+        l.faixa ?? "Não coletado",
+        l.patrimonioEstimado,
+        conta == null ? "" : conta ? "Tem conta" : "Não tem conta",
+        GRUPO_LABEL[o.grupo],
+        o.canal,
+        ...touchCols(l.primeiroContato),
+        ...touchCols(l.sessaoConversao),
+        l.caminho.join(" > "),
+        l.sessoes,
+        l.diasAteConverter,
+        l.comCookies ? "Sim" : "Não",
+        l.id,
+      ]
+        .map(csvCell)
+        .join(";");
+    });
+  return "\uFEFF" + [CSV_COLUNAS.map(csvCell).join(";"), ...linhas].join("\r\n") + "\r\n";
+}

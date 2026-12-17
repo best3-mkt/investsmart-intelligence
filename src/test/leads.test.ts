@@ -14,6 +14,11 @@ import {
   summarizeForms,
   temContaXp,
   utmLabel,
+  csvCell,
+  filterLeads,
+  leadDay,
+  leadsToCsv,
+  presetRange,
 } from "@/lib/leads";
 import { Q_LEADS } from "@/lib/ga4.server";
 
@@ -207,5 +212,71 @@ describe("filiais: conversões e faixa de patrimônio", () => {
   it("consulta lê faixa e conta XP do envio", () => {
     expect(Q_LEADS).toMatch(/'patrimonio_faixa'/);
     expect(Q_LEADS).toMatch(/'conta_xp'/);
+  });
+});
+
+describe("filtros por data e dados da conversão, e planilha", () => {
+  const mk = (over: Record<string, string | null>) => leadFromRow(row(over))!;
+  const a = mk({
+    quando: "2026-12-18T02:30:00Z",
+    faixa: "Até R$50 mil",
+    conta_xp: "Tenho conta na XP Investimentos",
+  });
+  const b = mk({
+    quando: "2026-12-19T15:00:00Z",
+    faixa: "Acima de R$1 milhão",
+    url_lead:
+      "https://investsmart.com.br/escritorio/atibaia/?utm_source=google&utm_medium=cpc&utm_campaign=atibaia-dez",
+  });
+  const c = mk({
+    quando: "2026-12-20T12:00:00Z",
+    form_id: "115090",
+    url_lead: "https://investsmart.com.br/abra-um-escritorio/",
+    ref_lead: "https://www.google.com/",
+  });
+
+  it("dia do envio no fuso de São Paulo", () => {
+    expect(leadDay("2026-12-18T02:30:00Z")).toBe("2026-12-17");
+  });
+
+  it("atalhos de período a partir de hoje", () => {
+    expect(presetRange("hoje", "2026-12-20")).toEqual({ de: "2026-12-20", ate: "2026-12-20" });
+    expect(presetRange("ontem", "2026-12-20")).toEqual({ de: "2026-12-19", ate: "2026-12-19" });
+    expect(presetRange("7d", "2026-12-20")).toEqual({ de: "2026-12-14", ate: "2026-12-20" });
+    expect(presetRange("tudo", "2026-12-20")).toEqual({ de: "", ate: "" });
+    expect(presetRange("custom", "2026-12-20", { de: "2026-12-01", ate: "" })).toEqual({
+      de: "2026-12-01",
+      ate: "",
+    });
+  });
+
+  it("filtra por data, filial, faixa, conta, canal e campanha", () => {
+    const all = [a, b, c];
+    expect(filterLeads(all, { de: "2026-12-18", ate: "2026-12-19" })).toEqual([b]);
+    expect(filterLeads(all, { de: "2026-12-17", ate: "2026-12-17" })).toEqual([a]);
+    expect(filterLeads(all, { filial: "Atibaia" })).toEqual([b]);
+    expect(filterLeads(all, { faixa: "Até R$50 mil" })).toEqual([a]);
+    expect(filterLeads(all, { faixa: "sem-faixa" })).toEqual([c]);
+    expect(filterLeads(all, { conta: "sim" })).toEqual([a]);
+    expect(filterLeads(all, { conta: "sem-info" })).toEqual([b, c]);
+    expect(filterLeads(all, { canal: "Busca orgânica" })).toEqual([c]);
+    expect(filterLeads(all, { campanha: "atibaia-dez" })).toEqual([b]);
+    expect(filterLeads(all, { campanha: "sem-campanha" })).toEqual([a, c]);
+    expect(filterLeads(all, {})).toHaveLength(3);
+  });
+
+  it("planilha: cabeçalho, uma linha por lead, sem dados pessoais e protegida contra fórmulas", () => {
+    const csv = leadsToCsv([a, b]);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    const linhas = csv.trim().split("\r\n");
+    expect(linhas).toHaveLength(3);
+    expect(linhas[0]).toContain("Faixa de patrimônio");
+    expect(linhas[1]).toContain("Atibaia");
+    expect(linhas[1]).toContain("atibaia-dez");
+    expect(linhas[2]).toContain("17/12/2026");
+    expect(csv).not.toMatch(/e-?mail:|telefone:/i);
+    expect(csvCell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
+    expect(csvCell('a;b"c')).toBe('"a;b""c"');
+    expect(csvCell(null)).toBe("");
   });
 });

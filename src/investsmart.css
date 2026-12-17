@@ -2388,4 +2388,9 @@ header.top {
 .lead-table td { vertical-align: top; }.lead-faixa-th { white-space: nowrap; font-size: 9px; text-align: center; }
 .lead-faixa { text-align: center; }
 .lead-faixa-cell { display: inline-block; min-width: 26px; padding: 3px 6px; border-radius: 6px; background: #6a3dab; color: #fff; font-weight: 800; font-size: 11px; }
-.lead-table tfoot td { border-top: 2px solid #ede8f2; background: #faf9fc; }
+.lead-table tfoot td { border-top: 2px solid #ede8f2; background: #faf9fc; }.lead-filters .filter { min-width: 150px; }
+.lead-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; }
+.lead-actions .ads-small { margin-right: auto; }
+.lead-download { background: #4e2582; color: #fff; border-color: #4e2582; font-weight: 700; }
+.lead-download:hover:not(:disabled) { background: #6a3dab; }
+.lead-download:disabled { opacity: 0.5; cursor: not-allowed; }
