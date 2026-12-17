@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   GA4_CACHE_MS,
+  GA4_SCHEMA_VERSION,
+  normalizeGa4Data,
   bqRows,
   classifyDatasetCheck,
   isAmbiguousAccessError,
@@ -131,6 +133,23 @@ describe("GA4 / BigQuery", () => {
     expect(resolved.days.map((d) => d.dia)).toEqual(["2026-12-15", "2026-12-16"]);
     const own = ga4Period("20261215", "20261216");
     expect(resolvePeriod({ period: own, days }).period).toBe(own);
+  });
+
+  it("resposta antiga sem listas novas vira listas vazias, sem quebrar a tela", () => {
+    const old = {
+      totals: { usuarios: 1, sessoes: 1, pageViews: 1, leads: 0 },
+      days: [],
+      domains: [],
+      journey: [],
+      origins: [],
+      dwellDomains: [],
+      dwellPages: [],
+      readAt: "2026-12-17T10:00:00Z",
+    } as unknown as Parameters<typeof normalizeGa4Data>[0];
+    const fixed = normalizeGa4Data(old);
+    expect(fixed.scrollPages).toEqual([]);
+    expect(fixed.sections).toEqual([]);
+    expect(GA4_SCHEMA_VERSION).toBeGreaterThanOrEqual(2);
   });
 
   it("período sem tabelas ou com sufixo inválido não inventa datas", () => {

@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { BarChart3, Compass, ListFilter, MapPinned, TrendingUp, Megaphone } from "lucide-react";
 import { Ga4Page, type Ga4State } from "@/components/Ga4Page";
 import { getGa4Overview } from "@/lib/ga4.functions";
+import { GA4_SCHEMA_VERSION } from "@/lib/ga4";
 import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
 import { fetchCompetitorAdsFeed, isAdsFeedStale } from "@/lib/competitor-ads-feed";
 import { ExploreTrendsPage } from "@/components/ExploreTrendsPage";
@@ -133,7 +134,7 @@ function App() {
       ga4InFlight.current = true;
       setGa4St((p) => ({ ...p, loading: true }));
       try {
-        const result = await fetchGa4();
+        const result = await fetchGa4({ data: { v: GA4_SCHEMA_VERSION } });
         setGa4St((p) =>
           // Uma releitura com falha mantém somente a última leitura real já exibida.
           result.status === "error" && p.result?.status === "ok"

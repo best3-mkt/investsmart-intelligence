@@ -5,6 +5,11 @@ export const GA4_NO_TABLES_MESSAGE =
   "O GA4 ainda não tem tabelas no BigQuery. A exportação diária foi ligada em 15/12/2026; os números aparecem quando chegar a primeira tabela.";
 export const GA4_NOT_CONFIGURED_MESSAGE = "Conexão com o BigQuery não configurada";
 export const GA4_WINDOW_DAYS = 30;
+/**
+ * Versão do formato da resposta, enviada na URL do GET. Aumente sempre que mudar
+ * campos de Ga4Data: a URL nova impede que caches devolvam o formato anterior.
+ */
+export const GA4_SCHEMA_VERSION = 2;
 export const GA4_CACHE_MS = 15 * 60 * 1000;
 
 export interface Ga4Totals {
@@ -212,6 +217,22 @@ export function ga4Period(
     Math.round((Date.parse(fim + "T00:00:00Z") - Date.parse(inicio + "T00:00:00Z")) / 86_400_000) +
     1;
   return { inicio, fim, dias, completo: dias >= GA4_WINDOW_DAYS };
+}
+
+/** Listas ausentes numa resposta antiga viram vazias, em vez de derrubar a tela. */
+export function normalizeGa4Data(data: Ga4Data): Ga4Data {
+  const list = <T>(v: T[] | undefined | null): T[] => (Array.isArray(v) ? v : []);
+  return {
+    ...data,
+    days: list(data.days),
+    domains: list(data.domains),
+    journey: list(data.journey),
+    origins: list(data.origins),
+    dwellDomains: list(data.dwellDomains),
+    dwellPages: list(data.dwellPages),
+    scrollPages: list(data.scrollPages),
+    sections: list(data.sections),
+  };
 }
 
 /**

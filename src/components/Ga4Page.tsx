@@ -14,6 +14,7 @@ import {
   fmtDuration,
   groupSections,
   sortDwellPages,
+  normalizeGa4Data,
   originByChannel,
   periodPhrase,
   periodShort,
@@ -368,7 +369,7 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
     );
   return (
     <TooltipProvider delayDuration={120}>
-      <Ga4Content data={result.data} rereadFailed={Boolean(st.error)} />
+      <Ga4Content data={normalizeGa4Data(result.data)} rereadFailed={Boolean(st.error)} />
     </TooltipProvider>
   );
 }
