@@ -541,3 +541,61 @@ export function leadsToCsv(leads: Ga4Lead[]): string {
     });
   return "\uFEFF" + [CSV_COLUNAS.map(csvCell).join(";"), ...linhas].join("\r\n") + "\r\n";
 }
+
+// ---------- Agregações para os gráficos da tela ----------
+
+export interface Contagem {
+  label: string;
+  leads: number;
+}
+
+/** Conta leads por uma chave; ordem: maior primeiro, ou a ordem fixa informada. */
+export function countBy(
+  leads: Ga4Lead[],
+  key: (l: Ga4Lead) => string,
+  ordem?: readonly string[],
+): Contagem[] {
+  const map = new Map<string, number>();
+  for (const l of leads) map.set(key(l), (map.get(key(l)) ?? 0) + 1);
+  const rows = [...map.entries()].map(([label, leads]) => ({ label, leads }));
+  if (ordem) {
+    const pos = (s: string) => (ordem.indexOf(s) < 0 ? ordem.length : ordem.indexOf(s));
+    return rows.sort((a, b) => pos(a.label) - pos(b.label) || a.label.localeCompare(b.label));
+  }
+  return rows.sort((a, b) => b.leads - a.leads || a.label.localeCompare(b.label, "pt-BR"));
+}
+
+export const SEM_FAIXA = "Não informada";
+export const ORDEM_FAIXAS = [...FAIXA_ORDEM, SEM_FAIXA] as const;
+export const faixaDoLead = (l: Ga4Lead) => faixaCanonica(l.faixa) ?? SEM_FAIXA;
+export const contaDoLead = (l: Ga4Lead) => {
+  const c = temContaXp(l.contaXp);
+  return c == null ? "Sem informação" : c ? "Já tem conta XP" : "Ainda não tem conta";
+};
+export const filialOuPagina = (l: Ga4Lead) =>
+  l.filial ? `Filial ${l.filial}` : l.pagina.replace(/^investsmart\.com\.br/, "") || "/";
+export const campanhaDoLead = (l: Ga4Lead) => campanhasDoLead(l)[0] ?? "Sem utm_campaign";
+
+/**
+ * Leads por dia (São Paulo), um ponto por dia de `de` até `ate`; dias sem envio = 0.
+ * Sem intervalo, vai do primeiro ao último dia com lead.
+ */
+export function leadsPerDay(leads: Ga4Lead[], de?: string, ate?: string): Contagem[] {
+  const dias = leads.map((l) => leadDay(l.quando)).sort();
+  const ini = de || dias[0];
+  const fim = ate || dias.at(-1);
+  if (!ini || !fim || fim < ini) return [];
+  const porDia = new Map<string, number>();
+  for (const d of dias) porDia.set(d, (porDia.get(d) ?? 0) + 1);
+  const out: Contagem[] = [];
+  for (
+    let t = Date.parse(ini + "T00:00:00Z");
+    t <= Date.parse(fim + "T00:00:00Z");
+    t += 86_400_000
+  ) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    out.push({ label: d, leads: porDia.get(d) ?? 0 });
+    if (out.length > 400) break;
+  }
+  return out;
+}

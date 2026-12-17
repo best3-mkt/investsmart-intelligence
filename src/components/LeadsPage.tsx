@@ -8,7 +8,6 @@ import {
   GRUPO_LABEL,
   formName,
   leadOrigin,
-  leadsByChannel,
   summarizeFiliais,
   summarizeForms,
   utmLabel,
@@ -20,6 +19,14 @@ import {
   leadDay,
   leadsToCsv,
   presetRange,
+  type Contagem,
+  ORDEM_FAIXAS,
+  campanhaDoLead,
+  contaDoLead,
+  countBy,
+  faixaDoLead,
+  filialOuPagina,
+  leadsPerDay,
 } from "@/lib/leads";
 
 const nf = new Intl.NumberFormat("pt-BR");
@@ -108,6 +115,163 @@ const FAIXA_CURTA: Record<string, string> = {
   "Acima de R$1 milhão": "+1 mi",
   "Não tenho capital para investir": "sem capital",
 };
+
+const pct = (n: number, total: number) =>
+  total ? `${Math.round((n / total) * 100).toLocaleString("pt-BR")}%` : "0%";
+
+/** Barras horizontais de uma série: rótulo, barra proporcional, número e % do total. */
+function HBarChart({
+  title,
+  tip,
+  rows,
+  total,
+  vazio = "Nenhum lead com estes filtros.",
+}: {
+  title: string;
+  tip: string;
+  rows: Contagem[];
+  total: number;
+  vazio?: string;
+}) {
+  const max = Math.max(1, ...rows.map((r) => r.leads));
+  return (
+    <article className="card ads-block lead-chart">
+      <div className="card-head">
+        <div className="card-title ga4-th">
+          {title}
+          <Info label={title} text={tip} />
+        </div>
+        <span className="tag">{rows.length}</span>
+      </div>
+      <div className="ga4-hbars" role="list" aria-label={title}>
+        {rows.length === 0 && <p className="ads-small">{vazio}</p>}
+        {rows.map((r) => (
+          <div
+            className="ga4-hbar lead-hbar"
+            key={r.label}
+            role="listitem"
+            tabIndex={0}
+            title={`${r.label}: ${nf.format(r.leads)} ${r.leads === 1 ? "lead" : "leads"} (${pct(r.leads, total)})`}
+          >
+            <span className="ga4-hbar-name">{r.label}</span>
+            <span className="ga4-hbar-track" aria-hidden="true">
+              <i style={{ width: `${(r.leads / max) * 100}%` }} />
+            </span>
+            <strong>
+              {nf.format(r.leads)} <small className="ads-small">{pct(r.leads, total)}</small>
+            </strong>
+          </div>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+/** Leads por dia, em colunas, com detalhe ao passar o mouse. */
+function DayChart({ dias }: { dias: Contagem[] }) {
+  const max = Math.max(1, ...dias.map((d) => d.leads));
+  const fmt = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  const total = dias.reduce((s, d) => s + d.leads, 0);
+  return (
+    <article className="card ads-block lead-chart lead-chart-wide">
+      <div className="card-head">
+        <div>
+          <div className="card-title ga4-th">
+            Leads por dia
+            <Info
+              label="Leads por dia"
+              text="Envios de formulário por dia (horário de Brasília) no período filtrado. Passe o mouse numa coluna para ver o dia."
+            />
+          </div>
+          <div className="card-sub">
+            {nf.format(total)} {total === 1 ? "lead" : "leads"} em {nf.format(dias.length)}{" "}
+            {dias.length === 1 ? "dia" : "dias"}
+          </div>
+        </div>
+        <span className="tag">
+          PICO: {nf.format(dias.length ? Math.max(...dias.map((d) => d.leads)) : 0)}
+        </span>
+      </div>
+      {dias.length === 0 ? (
+        <p className="empty">Nenhum lead com estes filtros.</p>
+      ) : (
+        <>
+          <div className="ga4-chart lead-day-chart" role="list" aria-label="Leads por dia">
+            {dias.map((d) => (
+              <div
+                className="ga4-bar"
+                role="listitem"
+                tabIndex={0}
+                key={d.label}
+                aria-label={`${fmt(d.label)}: ${nf.format(d.leads)} leads`}
+              >
+                <i style={{ height: d.leads ? `${Math.max(6, (d.leads / max) * 100)}%` : "0" }} />
+                <span className="ga4-tip" aria-hidden="true">
+                  <b>{fmt(d.label)}</b>
+                  {nf.format(d.leads)} {d.leads === 1 ? "lead" : "leads"}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="ga4-axis" aria-hidden="true">
+            <span>{fmt(dias[0]?.label ?? "")}</span>
+            <span>{fmt(dias.at(-1)?.label ?? "")}</span>
+          </div>
+        </>
+      )}
+    </article>
+  );
+}
+
+/** Painel gráfico: tudo responde aos filtros de data e de conversão. */
+function GraficosLeads({ leads, de, ate }: { leads: Ga4Lead[]; de: string; ate: string }) {
+  const total = leads.length;
+  return (
+    <div className="lead-charts">
+      <DayChart dias={leadsPerDay(leads, de, ate)} />
+      <HBarChart
+        title="Por filial / landing page"
+        tip="Onde o formulário foi enviado. LPs /escritorio/<cidade> aparecem como filial."
+        rows={countBy(leads, filialOuPagina)}
+        total={total}
+      />
+      <HBarChart
+        title="Por faixa de patrimônio"
+        tip="Faixa escolhida no formulário, na ordem das opções. Coletada desde 17/12/2026; antes disso aparece como 'Não informada'."
+        rows={countBy(leads, faixaDoLead, ORDEM_FAIXAS)}
+        total={total}
+      />
+      <HBarChart
+        title="Conta na XP"
+        tip="Resposta do formulário: se a pessoa já tem conta na XP Investimentos."
+        rows={countBy(leads, contaDoLead, [
+          "Já tem conta XP",
+          "Ainda não tem conta",
+          "Sem informação",
+        ])}
+        total={total}
+      />
+      <HBarChart
+        title="Por canal de origem"
+        tip={TIP.origemPrincipal}
+        rows={countBy(leads, (l) => leadOrigin(l).canal)}
+        total={total}
+      />
+      <HBarChart
+        title="Por campanha (utm_campaign)"
+        tip="Campanha da UTM no primeiro contato ou na visita da conversão. Sem UTM de campanha aparece como 'Sem utm_campaign'."
+        rows={countBy(leads, campanhaDoLead)}
+        total={total}
+      />
+      <HBarChart
+        title="Por formulário"
+        tip={TIP.formulario}
+        rows={countBy(leads, (l) => formName(l.formId))}
+        total={total}
+      />
+    </div>
+  );
+}
 
 /** Conversões das LPs de filial com a distribuição da faixa de patrimônio. */
 function FiliaisCard({ leads }: { leads: Ga4Lead[] }) {
@@ -318,9 +482,7 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
     const rows = summarizeForms(leads);
     return ordem === "recente" ? [...rows].sort((a, b) => b.ultima.localeCompare(a.ultima)) : rows;
   }, [leads, ordem]);
-  const canais = useMemo(() => leadsByChannel(leads), [leads]);
   const maxLeads = Math.max(1, ...resumo.map((r) => r.leads));
-  const maxCanal = Math.max(1, ...canais.map((c) => c.leads));
 
   const ultima = leads
     .map((l) => l.quando)
@@ -611,6 +773,8 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
         ))}
       </div>
 
+      <GraficosLeads leads={leads} de={range.de} ate={range.ate || (range.de ? hoje : "")} />
+
       <FiliaisCard leads={leads} />
 
       <article className="card ads-block">
@@ -688,40 +852,11 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
       <article className="card ads-block">
         <div className="card-head">
           <div>
-            <div className="card-title ga4-th">
-              De onde vieram os leads
-              <Info label="De onde vieram os leads" text={TIP.origemPrincipal} />
-            </div>
+            <div className="card-title">Dados de cada lead</div>
             <div className="card-sub">
-              Campanhas aparecem pela UTM ou pelo clique do anúncio (gclid/fbclid); sem isso, a
-              origem é busca, rede social, indicação ou direto.
-            </div>
-          </div>
-          <span className="tag">{canais.length} CANAIS</span>
-        </div>
-        <div className="ga4-hbars">
-          {canais.length === 0 && <p className="ads-small">Nenhum lead com estes filtros.</p>}
-          {canais.map((c) => (
-            <div className="ga4-hbar" key={c.canal}>
-              <span className="ga4-hbar-name">
-                {c.canal} <small className="ads-small">· {GRUPO_LABEL[c.grupo]}</small>
-              </span>
-              <span className="ga4-hbar-track" aria-hidden="true">
-                <i style={{ width: `${(c.leads / maxCanal) * 100}%` }} />
-              </span>
-              <strong>{nf.format(c.leads)}</strong>
-            </div>
-          ))}
-        </div>
-      </article>
-
-      <article className="card ads-block">
-        <div className="card-head">
-          <div>
-            <div className="card-title">Trajetória de cada lead</div>
-            <div className="card-sub">
-              Do primeiro contato ao envio: canal, campanha (UTM), página de entrada e páginas
-              vistas. Sem nome, e-mail ou telefone.
+              Trajetória de cada lead, do primeiro contato ao envio: canal, campanha (UTM), página
+              de entrada e páginas vistas. Sem nome, e-mail ou telefone. A planilha traz estas
+              mesmas linhas, para consulta fora do painel.
             </div>
           </div>
           <span className="tag">{leads.length} LEADS</span>

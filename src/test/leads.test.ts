@@ -19,6 +19,13 @@ import {
   leadDay,
   leadsToCsv,
   presetRange,
+  ORDEM_FAIXAS,
+  campanhaDoLead,
+  contaDoLead,
+  countBy,
+  faixaDoLead,
+  filialOuPagina,
+  leadsPerDay,
 } from "@/lib/leads";
 import { Q_LEADS } from "@/lib/ga4.server";
 
@@ -278,5 +285,44 @@ describe("filtros por data e dados da conversão, e planilha", () => {
     expect(csvCell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
     expect(csvCell('a;b"c')).toBe('"a;b""c"');
     expect(csvCell(null)).toBe("");
+  });
+});
+
+describe("gráficos da aba", () => {
+  const mk = (over: Record<string, string | null>) => leadFromRow(row(over))!;
+  const a = mk({
+    quando: "2026-12-18T15:00:00Z",
+    faixa: "Até R$50 mil",
+    conta_xp: "Tenho conta na XP Investimentos",
+  });
+  const b = mk({ quando: "2026-12-18T16:00:00Z", faixa: "Acima de R$1 milhão" });
+  const c = mk({
+    quando: "2026-12-20T12:00:00Z",
+    form_id: "115090",
+    url_lead: "https://investsmart.com.br/abra-um-escritorio/",
+  });
+
+  it("leads por dia preenche os dias sem envio com zero", () => {
+    expect(leadsPerDay([a, b, c])).toEqual([
+      { label: "2026-12-18", leads: 2 },
+      { label: "2026-12-19", leads: 0 },
+      { label: "2026-12-20", leads: 1 },
+    ]);
+    expect(leadsPerDay([a], "2026-12-17", "2026-12-18")).toHaveLength(2);
+    expect(leadsPerDay([])).toEqual([]);
+  });
+
+  it("faixa na ordem do formulário e contagens por filial/página e conta", () => {
+    expect(countBy([b, a, c], faixaDoLead, ORDEM_FAIXAS).map((r) => r.label)).toEqual([
+      "Até R$50 mil",
+      "Acima de R$1 milhão",
+      "Não informada",
+    ]);
+    expect(countBy([a, b, c], filialOuPagina)).toEqual([
+      { label: "Filial Rio de Janeiro", leads: 2 },
+      { label: "/abra-um-escritorio", leads: 1 },
+    ]);
+    expect(countBy([a, b, c], contaDoLead)[0]).toEqual({ label: "Sem informação", leads: 2 });
+    expect(campanhaDoLead(c)).toBe("Sem utm_campaign");
   });
 });

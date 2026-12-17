@@ -2393,4 +2393,11 @@ header.top {
 .lead-actions .ads-small { margin-right: auto; }
 .lead-download { background: #4e2582; color: #fff; border-color: #4e2582; font-weight: 700; }
 .lead-download:hover:not(:disabled) { background: #6a3dab; }
-.lead-download:disabled { opacity: 0.5; cursor: not-allowed; }
+.lead-download:disabled { opacity: 0.5; cursor: not-allowed; }.lead-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 13px; }
+.lead-charts .card { margin: 0; }
+.lead-chart-wide { grid-column: 1 / -1; }
+@media (max-width: 900px) { .lead-charts { grid-template-columns: 1fr; } }
+.lead-day-chart { height: 160px; }
+.lead-hbar { border-radius: 6px; }
+.lead-hbar:hover, .lead-hbar:focus-visible { background: #fbf8ff; outline: none; }
+.lead-hbar strong small { font-weight: 600; margin-left: 4px; }
