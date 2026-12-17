@@ -30,6 +30,8 @@ export interface Ga4Lead {
   filial: string | null;
   faixa: string | null;
   patrimonioEstimado: number | null;
+  /** "Tenho conta na XP…" / "Ainda não tenho conta…", quando o formulário tem o campo. */
+  contaXp: string | null;
   /** true = aceitou cookies; só então há primeiro contato e caminho completos. */
   comCookies: boolean;
   primeiroContato: LeadTouch | null;
@@ -262,6 +264,7 @@ export function leadFromRow(row: Record<string, string | null>): Ga4Lead | null 
     filial: filialOf(pagina),
     faixa,
     patrimonioEstimado: patrimonioEstimado(faixa),
+    contaXp: row["conta_xp"] || null,
     comCookies,
     primeiroContato:
       comCookies && row["primeiro_url"]
@@ -277,4 +280,81 @@ export function leadFromRow(row: Record<string, string | null>): Ga4Lead | null 
         ? Math.max(0, Math.floor((leadTs - primeiroTs / 1000) / 86_400_000))
         : null,
   };
+}
+
+/** Faixas na ordem do formulário, para a distribuição por filial. */
+export const FAIXA_ORDEM = [
+  "Até R$50 mil",
+  "De R$50 mil a R$100 mil",
+  "De R$100 mil a R$300 mil",
+  "De R$300 mil a R$1 milhão",
+  "Acima de R$1 milhão",
+  "Não tenho capital para investir",
+] as const;
+
+/** Nome canônico da faixa (tolerante a acentos e espaços); null se não reconhecida. */
+export function faixaCanonica(faixa: string | null | undefined): string | null {
+  if (!faixa) return null;
+  const idx = FAIXAS.findIndex(([re]) => re.test(faixa));
+  // FAIXAS começa por "Não tenho capital"; FAIXA_ORDEM termina com ela.
+  if (idx < 0) return null;
+  return idx === 0 ? FAIXA_ORDEM[5] : (FAIXA_ORDEM[idx - 1] ?? null);
+}
+
+export const temContaXp = (conta: string | null) =>
+  conta == null ? null : !/ainda n[aã]o|n[aã]o tenho/i.test(conta);
+
+export interface FilialSummary {
+  filial: string;
+  pagina: string;
+  leads: number;
+  ultima: string;
+  patrimonioMedio: number | null;
+  /** Leads que informaram faixa (qualquer uma, inclusive "sem capital"). */
+  comFaixa: number;
+  /** Contagem por faixa canônica, na ordem de FAIXA_ORDEM. */
+  faixas: Record<string, number>;
+  comConta: number;
+  semConta: number;
+  canalPrincipal: string;
+}
+
+/** Conversões das LPs de filial (/escritorio/…), da que mais converteu para a que menos. */
+export function summarizeFiliais(leads: Ga4Lead[]): FilialSummary[] {
+  const map = new Map<string, Ga4Lead[]>();
+  for (const l of leads) if (l.filial) map.set(l.filial, [...(map.get(l.filial) ?? []), l]);
+  return [...map.entries()]
+    .map(([filial, ls]) => {
+      const faixas: Record<string, number> = Object.fromEntries(FAIXA_ORDEM.map((f) => [f, 0]));
+      let comFaixa = 0;
+      for (const l of ls) {
+        const f = faixaCanonica(l.faixa);
+        if (f) {
+          faixas[f] = (faixas[f] ?? 0) + 1;
+          comFaixa++;
+        }
+      }
+      const valores = ls.map((l) => l.patrimonioEstimado).filter((v): v is number => v != null);
+      const contas = ls.map((l) => temContaXp(l.contaXp));
+      const resumo = summarizeForms(ls)[0];
+      return {
+        filial,
+        pagina: (ls[0] as Ga4Lead).pagina,
+        leads: ls.length,
+        ultima:
+          ls
+            .map((l) => l.quando)
+            .sort()
+            .at(-1) ?? "",
+        patrimonioMedio: valores.length
+          ? Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)
+          : null,
+        comFaixa,
+        faixas,
+        comConta: contas.filter((c) => c === true).length,
+        semConta: contas.filter((c) => c === false).length,
+        canalPrincipal: resumo?.canalPrincipal ?? "—",
+      };
+    })
+    .sort((a, b) => b.leads - a.leads || b.ultima.localeCompare(a.ultima));
 }

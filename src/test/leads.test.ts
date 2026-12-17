@@ -4,11 +4,15 @@ import {
   compressPath,
   filialOf,
   formName,
+  FAIXA_ORDEM,
+  faixaCanonica,
   leadFromRow,
   leadsByChannel,
   pagePath,
   patrimonioEstimado,
+  summarizeFiliais,
   summarizeForms,
+  temContaXp,
   utmLabel,
 } from "@/lib/leads";
 import { Q_LEADS } from "@/lib/ga4.server";
@@ -21,6 +25,7 @@ const row = (over: Record<string, string | null> = {}): Record<string, string | 
   url_lead: "https://investsmart.com.br/escritorio/rio-de-janeiro/?utm_source=x",
   ref_lead: "https://www.google.com/",
   faixa: null,
+  conta_xp: null,
   com_cookies: "false",
   primeiro_url: null,
   primeiro_ref: null,
@@ -150,5 +155,57 @@ describe("leads: origem e trajetória", () => {
     expect(Q_LEADS).toMatch(/GROUP BY lead_key/);
     expect(Q_LEADS).toMatch(/!= 'teste'/);
     expect(Q_LEADS).not.toMatch(/user_id|email|nome|telefone/i);
+  });
+});
+
+describe("filiais: conversões e faixa de patrimônio", () => {
+  it("normaliza faixas e conta XP", () => {
+    expect(faixaCanonica("De R$100 mil a R$300 mil")).toBe("De R$100 mil a R$300 mil");
+    expect(faixaCanonica("Acima de R$1 milhão")).toBe("Acima de R$1 milhão");
+    expect(faixaCanonica("Não tenho capital para investir")).toBe(
+      "Não tenho capital para investir",
+    );
+    expect(faixaCanonica("outra coisa")).toBeNull();
+    expect(temContaXp("Tenho conta na XP Investimentos")).toBe(true);
+    expect(temContaXp("Ainda não tenho conta na XP Investimentos")).toBe(false);
+    expect(temContaXp(null)).toBeNull();
+  });
+
+  it("agrupa só LPs de filial, conta faixas e conta XP", () => {
+    const rj = (faixa: string | null, conta: string | null, quando: string) =>
+      leadFromRow(row({ faixa, conta_xp: conta, quando }))!;
+    const atibaia = leadFromRow(
+      row({ url_lead: "https://investsmart.com.br/escritorio/atibaia/", faixa: "Até R$50 mil" }),
+    )!;
+    const expansao = leadFromRow(
+      row({ url_lead: "https://investsmart.com.br/abra-um-escritorio/" }),
+    )!;
+    const [first, second, third] = summarizeFiliais([
+      rj("De R$100 mil a R$300 mil", "Tenho conta na XP Investimentos", "2026-12-18T10:00:00Z"),
+      rj(
+        "Acima de R$1 milhão",
+        "Ainda não tenho conta na XP Investimentos",
+        "2026-12-19T10:00:00Z",
+      ),
+      rj(null, null, "2026-12-17T10:00:00Z"),
+      atibaia,
+      expansao,
+    ]);
+    expect(third).toBeUndefined();
+    expect(first?.filial).toBe("Rio de Janeiro");
+    expect(first?.leads).toBe(3);
+    expect(first?.comFaixa).toBe(2);
+    expect(first?.faixas["De R$100 mil a R$300 mil"]).toBe(1);
+    expect(first?.faixas["Acima de R$1 milhão"]).toBe(1);
+    expect(first?.patrimonioMedio).toBe(600_000);
+    expect([first?.comConta, first?.semConta]).toEqual([1, 1]);
+    expect(first?.ultima).toBe("2026-12-19T10:00:00Z");
+    expect(second?.filial).toBe("Atibaia");
+    expect(FAIXA_ORDEM).toHaveLength(6);
+  });
+
+  it("consulta lê faixa e conta XP do envio", () => {
+    expect(Q_LEADS).toMatch(/'patrimonio_faixa'/);
+    expect(Q_LEADS).toMatch(/'conta_xp'/);
   });
 });

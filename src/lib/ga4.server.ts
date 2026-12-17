@@ -275,7 +275,7 @@ LIMIT 300`;
 
 // Leads & conversões: uma linha por lead (lead_ref), com a visita da conversão, o primeiro
 // contato e o caminho de páginas até o envio. Sem cookies (user_pseudo_id nulo) só há o
-// próprio evento do envio. patrimonio_faixa é lido se o site passar a enviá-lo.
+// próprio evento do envio. patrimonio_faixa e conta_xp vêm do envio do formulário (desde 17/12/2026).
 export const Q_LEADS = String.raw`
 WITH ev AS (
   SELECT user_pseudo_id, event_name, event_timestamp,
@@ -285,14 +285,15 @@ WITH ev AS (
     (SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'form_id') AS form_id,
     (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_type') AS lead_type,
     (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'lead_ref') AS lead_ref,
-    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'patrimonio_faixa') AS faixa
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'patrimonio_faixa') AS faixa,
+    (SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'conta_xp') AS conta_xp
   FROM ${EVENTS}
   WHERE ${WINDOW}
 ),
 leads AS (
   SELECT
     COALESCE(lead_ref, CONCAT(IFNULL(user_pseudo_id, 'sem-cookie'), '.', CAST(event_timestamp AS STRING))) AS lead_key,
-    ARRAY_AGG(STRUCT(user_pseudo_id, sessao, event_timestamp AS ts, url, ref, form_id, lead_type, faixa)
+    ARRAY_AGG(STRUCT(user_pseudo_id, sessao, event_timestamp AS ts, url, ref, form_id, lead_type, faixa, conta_xp)
       ORDER BY user_pseudo_id IS NULL, event_timestamp LIMIT 1)[OFFSET(0)] AS l
   FROM ev
   WHERE event_name = 'generate_lead' AND IFNULL(form_id, '') != '' AND IFNULL(lead_type, '') != 'teste'
@@ -307,7 +308,7 @@ j AS (
   SELECT
     ld.lead_key,
     FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', TIMESTAMP_MICROS(ld.l.ts)) AS quando,
-    ld.l.form_id, ld.l.lead_type, ld.l.url AS url_lead, ld.l.ref AS ref_lead, ld.l.faixa,
+    ld.l.form_id, ld.l.lead_type, ld.l.url AS url_lead, ld.l.ref AS ref_lead, ld.l.faixa, ld.l.conta_xp,
     ld.l.user_pseudo_id IS NOT NULL AS com_cookies,
     ARRAY_AGG(STRUCT(t.url, t.ref) ORDER BY t.ts LIMIT 1)[SAFE_OFFSET(0)] AS primeiro,
     ARRAY_AGG(IF(t.sessao = ld.l.sessao, STRUCT(t.url, t.ref), NULL) IGNORE NULLS ORDER BY t.ts LIMIT 1)[SAFE_OFFSET(0)] AS sessao_lead,
@@ -316,9 +317,9 @@ j AS (
     MIN(t.ts) AS primeiro_ts
   FROM leads ld
   LEFT JOIN toques t ON t.user_pseudo_id = ld.l.user_pseudo_id AND t.ts <= ld.l.ts
-  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
 )
-SELECT lead_key, quando, form_id, lead_type, url_lead, ref_lead, faixa, com_cookies,
+SELECT lead_key, quando, form_id, lead_type, url_lead, ref_lead, faixa, conta_xp, com_cookies,
   primeiro.url AS primeiro_url, primeiro.ref AS primeiro_ref,
   sessao_lead.url AS sessao_url, sessao_lead.ref AS sessao_ref,
   caminho, sessoes, primeiro_ts

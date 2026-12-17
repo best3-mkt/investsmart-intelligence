@@ -9,8 +9,10 @@ import {
   formName,
   leadOrigin,
   leadsByChannel,
+  summarizeFiliais,
   summarizeForms,
   utmLabel,
+  FAIXA_ORDEM,
 } from "@/lib/leads";
 
 const nf = new Intl.NumberFormat("pt-BR");
@@ -26,6 +28,9 @@ const fmtDate = (iso: string) =>
   }).format(new Date(iso));
 
 const TIP = {
+  filiais:
+    "Só envios feitos nas páginas /escritorio/<cidade>. A faixa e a conta XP são as escolhidas no formulário, coletadas desde 17/12/2026; cada coluna de faixa mostra quantos leads a escolheram.",
+  conta: "Quantos leads disseram já ter conta na XP · quantos ainda não têm.",
   leads:
     "Formulários enviados e aceitos pelo site (evento generate_lead), contados uma vez por envio. Testes ficam de fora. A contagem oficial continua sendo o CRM.",
   formulario: "Formulário do site que recebeu o envio.",
@@ -88,6 +93,139 @@ function Caminho({ pages }: { pages: string[] }) {
   );
 }
 
+const FAIXA_CURTA: Record<string, string> = {
+  "Até R$50 mil": "até 50 mil",
+  "De R$50 mil a R$100 mil": "50–100 mil",
+  "De R$100 mil a R$300 mil": "100–300 mil",
+  "De R$300 mil a R$1 milhão": "300 mil–1 mi",
+  "Acima de R$1 milhão": "+1 mi",
+  "Não tenho capital para investir": "sem capital",
+};
+
+/** Conversões das LPs de filial com a distribuição da faixa de patrimônio. */
+function FiliaisCard({ leads }: { leads: Ga4Lead[] }) {
+  const filiais = summarizeFiliais(leads);
+  const total = filiais.reduce((s, f) => s + f.leads, 0);
+  const totaisFaixa = FAIXA_ORDEM.map((fx) => filiais.reduce((s, f) => s + (f.faixas[fx] ?? 0), 0));
+  const maxFaixa = Math.max(
+    1,
+    ...filiais.flatMap((f) => FAIXA_ORDEM.map((fx) => f.faixas[fx] ?? 0)),
+  );
+  return (
+    <article className="card ads-block">
+      <div className="card-head">
+        <div>
+          <div className="card-title ga4-th">
+            Filiais: conversões e faixa de patrimônio
+            <Info label="Filiais" text={TIP.filiais} />
+          </div>
+          <div className="card-sub">
+            Formulários enviados nas LPs de filial (/escritorio/…), da que mais converteu para a que
+            menos, com a faixa de patrimônio e a conta XP informadas.
+          </div>
+        </div>
+        <span className="tag">
+          {filiais.length} FILIAIS · {total} LEADS
+        </span>
+      </div>
+      {filiais.length === 0 ? (
+        <p className="empty">
+          Nenhuma LP de filial converteu no período (com os filtros atuais). Os envios aparecem aqui
+          no dia seguinte ao envio.
+        </p>
+      ) : (
+        <div className="table-container ads-scroll">
+          <table className="lead-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <Th label="Filial" tip={TIP.pagina} />
+                <Th label="Leads" tip={TIP.leads} />
+                <Th label="Última conversão" tip={TIP.ultima} />
+                <Th label="Patrimônio médio" tip={TIP.patrimonio} />
+                {FAIXA_ORDEM.map((fx) => (
+                  <th key={fx} className="lead-faixa-th" title={fx}>
+                    {FAIXA_CURTA[fx]}
+                  </th>
+                ))}
+                <Th label="Conta XP (tem · não tem)" tip={TIP.conta} />
+                <Th label="Origem principal" tip={TIP.origemPrincipal} />
+              </tr>
+            </thead>
+            <tbody>
+              {filiais.map((f, i) => (
+                <tr key={f.filial}>
+                  <td data-label="#">{i + 1}</td>
+                  <td data-label="Filial">
+                    <strong>{f.filial}</strong>
+                    <br />
+                    <small className="lead-page">{f.pagina}</small>
+                  </td>
+                  <td data-label="Leads">
+                    <strong>{nf.format(f.leads)}</strong>
+                    {f.comFaixa < f.leads && (
+                      <small className="ads-small"> ({f.leads - f.comFaixa} sem faixa)</small>
+                    )}
+                  </td>
+                  <td data-label="Última conversão">{f.ultima ? fmtDate(f.ultima) : "—"}</td>
+                  <td data-label="Patrimônio médio">
+                    {f.patrimonioMedio != null ? (
+                      brl.format(f.patrimonioMedio)
+                    ) : (
+                      <span className="ads-small">Não coletado</span>
+                    )}
+                  </td>
+                  {FAIXA_ORDEM.map((fx) => {
+                    const n = f.faixas[fx] ?? 0;
+                    return (
+                      <td key={fx} data-label={fx} className="lead-faixa">
+                        {n > 0 ? (
+                          <span
+                            className="lead-faixa-cell"
+                            style={{ opacity: 0.35 + 0.65 * (n / maxFaixa) }}
+                          >
+                            {n}
+                          </span>
+                        ) : (
+                          <span className="ads-small">·</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td data-label="Conta XP (tem · não tem)">
+                    {f.comConta} · {f.semConta}
+                  </td>
+                  <td data-label="Origem principal">{f.canalPrincipal}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td />
+                <td>
+                  <strong>Total das filiais</strong>
+                </td>
+                <td>
+                  <strong>{nf.format(total)}</strong>
+                </td>
+                <td />
+                <td />
+                {totaisFaixa.map((n, i) => (
+                  <td key={FAIXA_ORDEM[i]} className="lead-faixa">
+                    <strong>{n || "·"}</strong>
+                  </td>
+                ))}
+                <td />
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </article>
+  );
+}
+
 function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
   const { period } = resolvePeriod(data);
   const all = data.leads;
@@ -141,7 +279,7 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
       patrimonioMedio != null ? brl.format(patrimonioMedio) : "Não coletado",
       patrimonioMedio != null
         ? `estimado em ${nf.format(valores.length)} leads`
-        : "a faixa não chega ao GA4",
+        : "coletado desde 17/12",
       TIP.patrimonio,
     ],
     [
@@ -175,11 +313,12 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
       {semFaixa && (
         <div className="notice">
           <span>
-            <strong>Patrimônio informado:</strong> a faixa escolhida no formulário fica só no
-            registro do site e não é enviada ao GA4. A média aparece aqui automaticamente quando o
-            envio do formulário passar a incluir o parâmetro <code>patrimonio_faixa</code>.
+            <strong>Faixa de patrimônio:</strong> o site passou a enviar a faixa e a conta XP de
+            cada formulário em 17/12/2026. A exportação do GA4 para o BigQuery é diária, então os
+            envios aparecem aqui no dia seguinte. Leads anteriores ficam como &quot;Não
+            coletado&quot;.
           </span>
-          <span className="flag">NÃO COLETADO</span>
+          <span className="flag">COLETA DESDE 17/12</span>
         </div>
       )}
 
@@ -255,6 +394,8 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
           </div>
         ))}
       </div>
+
+      <FiliaisCard leads={leads} />
 
       <article className="card ads-block">
         <div className="card-head">
@@ -375,7 +516,7 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
               <tr>
                 <Th label="Data" tip={TIP.ultima} />
                 <Th label="Formulário / página" tip={TIP.pagina} />
-                <Th label="Patrimônio" tip={TIP.patrimonio} />
+                <Th label="Patrimônio / conta XP" tip={TIP.patrimonio} />
                 <Th label="Primeiro contato" tip={TIP.primeiro} />
                 <Th label="Visita da conversão" tip={TIP.conversao} />
                 <Th label="Caminho até o envio" tip={TIP.caminho} />
@@ -410,6 +551,12 @@ function LeadsContent({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boo
                     </td>
                     <td data-label="Patrimônio">
                       {l.faixa ?? <span className="ads-small">Não coletado</span>}
+                      {l.contaXp && (
+                        <>
+                          <br />
+                          <small className="ads-small">{l.contaXp}</small>
+                        </>
+                      )}
                     </td>
                     <td data-label="Primeiro contato">
                       <TouchCell t={l.primeiroContato} vazio="Sem cookies: não registrado" />

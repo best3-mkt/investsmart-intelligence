@@ -11,7 +11,7 @@ export const GA4_WINDOW_DAYS = 30;
  * Versão do formato da resposta, enviada na URL do GET. Aumente sempre que mudar
  * campos de Ga4Data: a URL nova impede que caches devolvam o formato anterior.
  */
-export const GA4_SCHEMA_VERSION = 3;
+export const GA4_SCHEMA_VERSION = 4;
 export const GA4_CACHE_MS = 15 * 60 * 1000;
 
 export interface Ga4Totals {

@@ -2385,4 +2385,7 @@ header.top {
 .lead-path li.gap { background: transparent; border-style: dashed; color: #8d8296; }
 .lead-bar { display: flex; align-items: center; gap: 8px; min-width: 110px; }
 .lead-bar i { display: block; height: 8px; border-radius: 6px; background: linear-gradient(90deg, #4e2582, #9966ff); min-width: 4px; }
-.lead-table td { vertical-align: top; }
+.lead-table td { vertical-align: top; }.lead-faixa-th { white-space: nowrap; font-size: 9px; text-align: center; }
+.lead-faixa { text-align: center; }
+.lead-faixa-cell { display: inline-block; min-width: 26px; padding: 3px 6px; border-radius: 6px; background: #6a3dab; color: #fff; font-weight: 800; font-size: 11px; }
+.lead-table tfoot td { border-top: 2px solid #ede8f2; background: #faf9fc; }
