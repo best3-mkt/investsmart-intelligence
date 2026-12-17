@@ -10,6 +10,7 @@ import {
   ga4Period,
   periodPhrase,
   periodShort,
+  resolvePeriod,
   windowCompleteOn,
   firstSectionBelowHalf,
   fmtDuration,
@@ -110,6 +111,26 @@ describe("GA4 / BigQuery", () => {
     expect(full.completo).toBe(true);
     expect(periodShort(full)).toBe("30 dias");
     expect(periodPhrase(full)).toBe("Nos últimos 30 dias");
+  });
+
+  it("resposta em cache sem `period` não quebra a tela: período vem dos dias com dados", () => {
+    const days = fillDays(
+      [
+        { dia: "2026-12-15", usuarios: 102, sessoes: 120, leads: 3 },
+        { dia: "2026-12-16", usuarios: 60, sessoes: 80, leads: 3 },
+      ],
+      "2026-12-17",
+    );
+    const resolved = resolvePeriod({ days });
+    expect(resolved.period).toEqual({
+      inicio: "2026-12-15",
+      fim: "2026-12-16",
+      dias: 2,
+      completo: false,
+    });
+    expect(resolved.days.map((d) => d.dia)).toEqual(["2026-12-15", "2026-12-16"]);
+    const own = ga4Period("20261215", "20261216");
+    expect(resolvePeriod({ period: own, days }).period).toBe(own);
   });
 
   it("período sem tabelas ou com sufixo inválido não inventa datas", () => {

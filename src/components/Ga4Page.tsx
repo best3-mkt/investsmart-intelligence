@@ -17,6 +17,7 @@ import {
   originByChannel,
   periodPhrase,
   periodShort,
+  resolvePeriod,
   windowCompleteOn,
 } from "@/lib/ga4";
 import { fmtDateTime } from "@/lib/trends-feed";
@@ -373,8 +374,10 @@ export function Ga4Page({ st, onRetry }: { st: Ga4State; onRetry: () => void }) 
 }
 
 function Ga4Content({ data, rereadFailed }: { data: Ga4Data; rereadFailed: boolean }) {
-  const { totals, days, domains, journey, origins, dwellDomains, dwellPages } = data;
-  const { scrollPages, sections, period } = data;
+  const { totals, domains, journey, origins, dwellDomains, dwellPages } = data;
+  const { scrollPages, sections } = data;
+  // Tolerante a respostas em cache anteriores ao campo `period`.
+  const { period, days } = resolvePeriod(data);
   const short = periodShort(period);
   const completeOn = windowCompleteOn(period);
   const [pageSort, setPageSort] = useState<DwellPageSort>("visitas");

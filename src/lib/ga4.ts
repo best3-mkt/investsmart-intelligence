@@ -214,6 +214,23 @@ export function ga4Period(
   return { inicio, fim, dias, completo: dias >= GA4_WINDOW_DAYS };
 }
 
+/**
+ * Período da resposta; respostas antigas em cache (sem `period`) usam o primeiro e o último dia
+ * com usuários. Também tira do gráfico os dias anteriores ao primeiro dia exportado.
+ */
+export function resolvePeriod(data: { period?: Ga4Period | null; days: Ga4Day[] }): {
+  period: Ga4Period;
+  days: Ga4Day[];
+} {
+  let period = data.period;
+  if (!period || typeof period.completo !== "boolean") {
+    const comDados = data.days.filter((d) => d.usuarios > 0).map((d) => d.dia.replace(/-/g, ""));
+    period = ga4Period(comDados[0], comDados.at(-1));
+  }
+  const inicio = period.inicio;
+  return { period, days: inicio ? data.days.filter((d) => d.dia >= inicio) : data.days };
+}
+
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 /** Rótulo curto do período: "30 dias", "15/12 a 16/12" ou "16/12". */
