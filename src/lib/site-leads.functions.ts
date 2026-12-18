@@ -5,7 +5,7 @@ import { readSiteLeads } from "./site-leads.server";
 
 /**
  * Envios de formulário do site (WordPress) para a aba Leads & conversões.
- * A chave WP_LEADS_TOKEN fica só no servidor; a resposta não tem nome, e-mail nem telefone.
+ * A chave WP_LEADS_TOKEN fica só no servidor. A resposta inclui nome, e-mail e telefone dos leads válidos.
  * A versão do formato vai na URL para que nenhum cache entregue um formato antigo.
  */
 export const getSiteLeads = createServerFn({ method: "GET" })
@@ -14,6 +14,7 @@ export const getSiteLeads = createServerFn({ method: "GET" })
   }))
   .handler(async (): Promise<SiteResult> => {
     const result = await readSiteLeads(process.env["WP_LEADS_TOKEN"]);
-    setResponseHeader("Cache-Control", result.status === "ok" ? "public, max-age=600" : "no-store");
+    // Tem nome, e-mail e telefone: nunca em cache compartilhado.
+    setResponseHeader("Cache-Control", "private, no-store");
     return result;
   });

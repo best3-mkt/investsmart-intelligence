@@ -1,7 +1,14 @@
 // Leitura dos envios do site (WordPress/CFDB7) — somente no servidor; a chave nunca vai ao navegador.
-import { type SiteData, type SiteResult, SITE_CACHE_MS, normalizeSite } from "./site-leads";
+import {
+  type SiteData,
+  type SiteResult,
+  SITE_CACHE_MS,
+  anexarContatos,
+  normalizeSite,
+} from "./site-leads";
 
 export const SITE_ENDPOINT = "https://investsmart.com.br/wp-json/investsmart/v1/leads";
+export const SITE_CONTATOS = "https://investsmart.com.br/wp-json/investsmart/v1/contatos";
 
 let cached: { at: number; data: SiteData } | null = null;
 
@@ -24,7 +31,17 @@ export async function readSiteLeads(
       };
     }
     if (!res.ok) return { status: "error", message: `O site respondeu HTTP ${res.status}.` };
-    const data = normalizeSite(await res.json());
+    let data = normalizeSite(await res.json());
+    // Contatos: se falhar, o painel segue com os dados de perfil.
+    try {
+      const rc = await fetchImpl(SITE_CONTATOS, {
+        headers: { "X-InvestSmart-Token": token.trim(), accept: "application/json" },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (rc.ok) data = anexarContatos(data, await rc.json());
+    } catch (error) {
+      console.error("Leitura dos contatos falhou:", error);
+    }
     cached = { at: Date.now(), data };
     return { status: "ok", data };
   } catch (error) {

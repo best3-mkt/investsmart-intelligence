@@ -3,7 +3,7 @@
 // Funções puras: rodam no servidor (normalização) e no navegador (filtros e gráficos).
 import { faixaCanonica, FAIXA_ORDEM, filialOf, temContaXp } from "./leads";
 
-export const SITE_SCHEMA_VERSION = 1;
+export const SITE_SCHEMA_VERSION = 2;
 export const SITE_CACHE_MS = 15 * 60 * 1000;
 
 /** Formulários de lead do site, na ordem de exibição. */
@@ -49,6 +49,11 @@ export interface SiteLead {
   filial: string | null;
   /** Início do lead_ref: liga o envio ao GA4 (origem, caminho) desde 15/12/2026. */
   ref: string | null;
+  /** Contato do lead (só leads válidos), lido do WordPress no servidor. */
+  nome: string | null;
+  contatoEmail: string | null;
+  /** Só dígitos, com DDD (10 ou 11). */
+  telefone: string | null;
 }
 
 export interface SiteRuido {
@@ -291,6 +296,9 @@ export function normalizeSite(payload: unknown): SiteData {
       filial: filialOf(paginaLimpa),
       ref:
         typeof raw.r === "string" && /^[a-f0-9-]{4,8}$/i.test(raw.r) ? raw.r.toLowerCase() : null,
+      nome: null,
+      contatoEmail: null,
+      telefone: null,
     });
   }
   const ruido: SiteRuido[] = [];
@@ -490,6 +498,9 @@ export function siteLeadsCsv(
     "Origem (GA4)",
     "Campanha (GA4)",
     "Nº do envio no WordPress",
+    "Nome",
+    "E-mail",
+    "Telefone",
   ];
   const linhas = leads.map((l) => {
     const x = extra(l);
@@ -512,9 +523,74 @@ export function siteLeadsCsv(
       x.canal,
       x.campanha,
       l.id,
+      l.nome,
+      l.contatoEmail,
+      fmtTelefone(l.telefone),
     ]
       .map(cell)
       .join(";");
   });
   return "\uFEFF" + [head.map(cell).join(";"), ...linhas].join("\r\n") + "\r\n";
+}
+
+// ---------- Contatos (nome, e-mail, telefone) ----------
+
+/** "11987654321" → "(11) 98765-4321". */
+export function fmtTelefone(tel: string | null | undefined): string | null {
+  if (!tel) return null;
+  const d = tel.replace(/\D/g, "");
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return d || null;
+}
+/** Link do WhatsApp para celulares (11 dígitos com DDD). */
+export const whatsappUrl = (tel: string | null) =>
+  tel && /^\d{11}$/.test(tel) ? `https://wa.me/55${tel}` : null;
+
+/** Junta nome, e-mail e telefone (resposta /contatos) aos leads pelo nº do envio. */
+export function anexarContatos(data: SiteData, payload: unknown): SiteData {
+  const lista = (payload as { contatos?: unknown } | null)?.contatos;
+  if (!Array.isArray(lista)) return data;
+  const porId = new Map<number, { nome?: unknown; email?: unknown; tel?: unknown }>();
+  for (const c of lista as { i?: unknown }[])
+    if (typeof c?.i === "number") porId.set(c.i, c as never);
+  const txt = (v: unknown, max: number) =>
+    typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+  return {
+    ...data,
+    leads: data.leads.map((l) => {
+      const c = porId.get(l.id);
+      if (!c) return l;
+      const tel = typeof c.tel === "string" ? c.tel.replace(/\D/g, "") : "";
+      return {
+        ...l,
+        nome: txt(c.nome, 80),
+        contatoEmail: txt(c.email, 120)?.toLowerCase() ?? null,
+        telefone: tel.length >= 10 && tel.length <= 11 ? tel : null,
+      };
+    }),
+  };
+}
+
+/** Busca por nome, e-mail ou telefone (dígitos), sem acento e sem maiúsculas. */
+export function buscarLeads(leads: SiteLead[], termo: string): SiteLead[] {
+  const q = termo
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!q) return leads;
+  const dig = q.replace(/\D/g, "");
+  return leads.filter((l) => {
+    const nome = (l.nome ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    return (
+      nome.includes(q) ||
+      (l.contatoEmail ?? "").includes(q) ||
+      (dig.length >= 4 && (l.telefone ?? "").includes(dig)) ||
+      String(l.id) === q
+    );
+  });
 }

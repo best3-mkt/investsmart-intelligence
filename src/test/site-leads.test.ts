@@ -12,6 +12,10 @@ import {
   serieTemporal,
   siteLeadsCsv,
   ufDoDdd,
+  anexarContatos,
+  buscarLeads,
+  fmtTelefone,
+  whatsappUrl,
 } from "@/lib/site-leads";
 import { readSiteLeads } from "@/lib/site-leads.server";
 
@@ -174,5 +178,42 @@ describe("leitura do site no servidor", () => {
     const r = await readSiteLeads("ok", (async () => Response.json(payload)) as typeof fetch);
     expect(r.status).toBe("ok");
     if (r.status === "ok") expect(r.data.leads).toHaveLength(6);
+  });
+});
+
+describe("contatos dos leads", () => {
+  const data = anexarContatos(normalizeSite(payload), {
+    contatos: [
+      { i: 11, nome: "  Maria Antônia ", email: "Maria@Exemplo.com", tel: "21987654321" },
+      { i: 12, nome: "João", email: "joao@empresa.com.br", tel: "4733221100" },
+      { i: 99, nome: "Fora", email: "x@x.com", tel: "1" },
+    ],
+  });
+  const byId = (id: number) => data.leads.find((l) => l.id === id)!;
+
+  it("anexa pelo nº do envio, normaliza e ignora quem não existe", () => {
+    expect(byId(11)).toMatchObject({
+      nome: "Maria Antônia",
+      contatoEmail: "maria@exemplo.com",
+      telefone: "21987654321",
+    });
+    expect(byId(12).telefone).toBe("4733221100");
+    expect(byId(10).nome).toBeNull();
+    expect(anexarContatos(normalizeSite(payload), null).leads[0]?.nome).toBeNull();
+  });
+
+  it("formata telefone e gera WhatsApp só para celular", () => {
+    expect(fmtTelefone("21987654321")).toBe("(21) 98765-4321");
+    expect(fmtTelefone("4733221100")).toBe("(47) 3322-1100");
+    expect(whatsappUrl("21987654321")).toBe("https://wa.me/5521987654321");
+    expect(whatsappUrl("4733221100")).toBeNull();
+  });
+
+  it("busca por nome sem acento, e-mail, telefone e nº do envio", () => {
+    expect(buscarLeads(data.leads, "antonia").map((l) => l.id)).toEqual([11]);
+    expect(buscarLeads(data.leads, "empresa.com").map((l) => l.id)).toEqual([12]);
+    expect(buscarLeads(data.leads, "98765").map((l) => l.id)).toEqual([11]);
+    expect(buscarLeads(data.leads, "12").map((l) => l.id)).toEqual([12]);
+    expect(buscarLeads(data.leads, "")).toHaveLength(data.leads.length);
   });
 });

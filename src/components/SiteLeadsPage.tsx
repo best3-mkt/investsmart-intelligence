@@ -25,6 +25,9 @@ import {
   siteFormName,
   siteFormShort,
   siteLeadsCsv,
+  buscarLeads,
+  fmtTelefone,
+  whatsappUrl,
 } from "@/lib/site-leads";
 import { fmtDateTime } from "@/lib/trends-feed";
 
@@ -233,6 +236,7 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
   const [form, setForm] = useState<number | null>(null);
   const [filial, setFilial] = useState("");
   const [linhas, setLinhas] = useState(100);
+  const [busca, setBusca] = useState("");
 
   // Liga o envio do site ao GA4 pelo início do lead_ref (desde 15/12/2026).
   const ga4PorRef = useMemo(
@@ -245,6 +249,7 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
   const range = periodoRange(periodo, hoje, { de, ate });
   const filtro = { de: range.de, ate: range.ate, form, filial };
   const leads = filtrarLeads(data.leads, filtro, filialDe);
+  const tabela = buscarLeads(leads, busca);
   const ruido = filtrarRuido(data.ruido, filtro);
   const ruidoTotal = ruido.reduce((s, r) => s + r.n, 0);
   const recebidos = leads.length + ruidoTotal;
@@ -351,7 +356,7 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
         <span>
           <strong>Fonte: formulários do site (WordPress)</strong>, desde o 1º envio em{" "}
           {br(primeiro)} · leitura das {fmtDateTime(data.geradoEm)}. Origem e caminho de cada lead
-          vêm do GA4 e existem desde 15/12/2026. Sem nome, e-mail ou telefone.
+          vêm do GA4 e existem desde 15/12/2026. Inclui nome, e-mail e telefone de cada lead.
         </span>
         <span className="flag">DADOS REAIS</span>
       </div>
@@ -634,22 +639,39 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
           <div>
             <div className="card-title">Dados de cada lead</div>
             <div className="card-sub">
-              Um envio válido por linha, do mais recente ao mais antigo. Sem nome, e-mail ou
-              telefone: o nº do envio localiza o lead no WordPress.
+              Um envio válido por linha, do mais recente ao mais antigo, com nome, e-mail e
+              telefone. Clique no e-mail para escrever ou no ícone para abrir o WhatsApp.
             </div>
           </div>
-          <span className="tag">{nf.format(leads.length)} LEADS</span>
+          <span className="tag">{nf.format(tabela.length)} LEADS</span>
+        </div>
+        <div className="lead-busca">
+          <input
+            className="field"
+            type="search"
+            placeholder="Buscar por nome, e-mail, telefone ou nº do envio"
+            value={busca}
+            onChange={(e) => {
+              setBusca(e.target.value);
+              setLinhas(100);
+            }}
+            aria-label="Buscar lead"
+          />
         </div>
         <div className="table-container ads-scroll">
           <table className="lead-table">
             <thead>
               <tr>
                 <Th label="Data" tip="Data do envio (horário de Brasília)." />
+                <Th label="Lead" tip="Nome, e-mail e telefone informados no formulário." />
                 <Th label="Formulário" tip="Formulário e filial, quando houver." />
                 <Th label="Patrimônio / PL" tip="Faixa (filiais) ou PL (expansão)." />
                 <Th label="Conta XP / ANCORD" tip="Conta XP (filiais) ou ANCORD (expansão)." />
                 <Th label="Local" tip="Cidade e UF (formulário ou DDD)." />
-                <Th label="Contato" tip="Já é cliente e assunto (formulário de contato)." />
+                <Th
+                  label="Cliente / assunto"
+                  tip="Já é cliente e assunto (formulário de contato)."
+                />
                 <Th label="Origem (GA4)" tip="Canal e campanha, desde 15/12/2026." />
                 <Th
                   label="Nº do envio"
@@ -658,19 +680,39 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
               </tr>
             </thead>
             <tbody>
-              {leads.length === 0 && (
+              {tabela.length === 0 && (
                 <tr>
-                  <td className="empty" colSpan={8}>
-                    Sem leads neste recorte.
+                  <td className="empty" colSpan={9}>
+                    {busca ? "Nenhum lead encontrado para esta busca." : "Sem leads neste recorte."}
                   </td>
                 </tr>
               )}
-              {leads.slice(0, linhas).map((l) => {
+              {tabela.slice(0, linhas).map((l) => {
                 const o = origemDe(l);
                 const f = filialDe(l);
                 return (
                   <tr key={l.id}>
                     <td data-label="Data">{br(l.dia)}</td>
+                    <td data-label="Lead" className="lead-contato">
+                      <strong>{l.nome ?? "—"}</strong>
+                      {l.contatoEmail && <a href={`mailto:${l.contatoEmail}`}>{l.contatoEmail}</a>}
+                      {l.telefone && (
+                        <span>
+                          <a href={`tel:+55${l.telefone}`}>{fmtTelefone(l.telefone)}</a>
+                          {whatsappUrl(l.telefone) && (
+                            <a
+                              className="lead-wa"
+                              href={whatsappUrl(l.telefone) ?? undefined}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Abrir no WhatsApp"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+                        </span>
+                      )}
+                    </td>
                     <td data-label="Formulário">
                       <strong>{siteFormShort(l.form)}</strong>
                       {f && (
@@ -694,7 +736,7 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
                       {[l.cidade, l.uf].filter(Boolean).join(" / ") || "—"}
                       {l.ufOrigem === "ddd" && <small className="ads-small"> (DDD)</small>}
                     </td>
-                    <td data-label="Contato">
+                    <td data-label="Cliente / assunto">
                       {l.cliente ? (l.cliente === "sim" ? "Cliente" : "Não cliente") : ""}
                       {l.assunto && <small className="ads-small"> · {l.assunto}</small>}
                       {!l.cliente && !l.assunto && "—"}
@@ -720,10 +762,10 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
             </tbody>
           </table>
         </div>
-        {leads.length > linhas && (
+        {tabela.length > linhas && (
           <div className="lead-actions">
             <button type="button" className="btn" onClick={() => setLinhas((n) => n + 200)}>
-              Mostrar mais 200 ({nf.format(leads.length - linhas)} restantes)
+              Mostrar mais 200 ({nf.format(tabela.length - linhas)} restantes)
             </button>
           </div>
         )}

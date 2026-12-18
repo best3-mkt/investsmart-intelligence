@@ -2406,4 +2406,11 @@ header.top {
 .lead-secao-head h2 { margin: 0; font-size: 15px; font-weight: 800; color: #2b1a3d; }
 .lead-secao-head p { margin: 0; font-size: 11px; color: #847a8c; }
 .lead-filter-acao { justify-content: flex-end; flex: 0 0 auto; min-width: 0; }
-.lead-mini-chart { height: 110px; }
+.lead-mini-chart { height: 110px; }.lead-busca { padding: 0 14px 10px; }
+.lead-busca .field { width: 100%; max-width: 420px; }
+.lead-contato { min-width: 210px; }
+.lead-contato strong, .lead-contato a, .lead-contato span { display: block; }
+.lead-contato a { color: #4e2582; font-size: 11px; text-decoration: none; word-break: break-all; }
+.lead-contato a:hover { text-decoration: underline; }
+.lead-contato span { display: flex; gap: 8px; align-items: center; }
+.lead-wa { font-size: 10px !important; font-weight: 700; color: #1f7a3d !important; background: #e8f6ec; border-radius: 6px; padding: 1px 6px; }
