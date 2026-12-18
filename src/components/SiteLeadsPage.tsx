@@ -54,6 +54,7 @@ const rotuloPonto = (label: string) =>
 const FILIAIS = 115735;
 const EXPANSAO = 115090;
 const CONTATO = 114639;
+const ASSESSORES = 115089;
 
 function StateBox({
   tone,
@@ -216,6 +217,163 @@ function TimeChart({
   );
 }
 
+// Faixas são ordenadas (do menor ao maior): rampa sequencial de um só tom, do claro ao escuro.
+// Respostas fora da escala ("sem capital", "não possui", "não informado") ficam em cinza.
+const RAMPA = ["#e4d7f7", "#c6aaf0", "#a77de6", "#8653d4", "#6a3dab", "#4e2582"];
+const CINZA = "#cfc9d6";
+
+/** Rosca: fatias na ordem da escala, legenda com número e %, detalhe ao passar o mouse. */
+function Donut({
+  title,
+  tip,
+  rows,
+  escala,
+  sub,
+}: {
+  title: string;
+  tip: string;
+  rows: Barra[];
+  /** Itens da escala (recebem a rampa); os demais ficam em cinza. */
+  escala: readonly string[];
+  sub?: string | undefined;
+}) {
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  const passos = escala.length;
+  const cor = (label: string) => {
+    const i = escala.indexOf(label);
+    if (i < 0) return CINZA;
+    const k = passos <= 1 ? RAMPA.length - 1 : Math.round((i / (passos - 1)) * (RAMPA.length - 1));
+    return RAMPA[k] ?? CINZA;
+  };
+  const R = 70;
+  const C = 2 * Math.PI * R;
+  let acc = 0;
+  const fatias = rows
+    .filter((r) => r.n > 0)
+    .map((r) => {
+      const frac = r.n / Math.max(1, total);
+      const s = { ...r, cor: cor(r.label), dash: frac * C, offset: -acc * C };
+      acc += frac;
+      return s;
+    });
+  return (
+    <article className="card ads-block lead-chart">
+      <div className="card-head">
+        <div>
+          <div className="card-title ga4-th">
+            {title}
+            <Info label={title} text={tip} />
+          </div>
+          {sub && <div className="card-sub">{sub}</div>}
+        </div>
+        <span className="tag">{nf.format(total)}</span>
+      </div>
+      {total === 0 ? (
+        <p className="empty">Sem leads neste recorte.</p>
+      ) : (
+        <div className="lead-donut">
+          <svg viewBox="0 0 180 180" role="img" aria-label={title}>
+            <g transform="rotate(-90 90 90)">
+              {fatias.map((f) => (
+                <circle
+                  key={f.label}
+                  cx="90"
+                  cy="90"
+                  r={R}
+                  fill="none"
+                  stroke={f.cor}
+                  strokeWidth="34"
+                  strokeDasharray={`${Math.max(0, f.dash - (fatias.length > 1 ? 2 : 0))} ${C}`}
+                  strokeDashoffset={f.offset}
+                >
+                  <title>{`${f.label}: ${nf.format(f.n)} (${pct(f.n, total)})`}</title>
+                </circle>
+              ))}
+            </g>
+            <text x="90" y="86" textAnchor="middle" className="lead-donut-num">
+              {nf.format(total)}
+            </text>
+            <text x="90" y="104" textAnchor="middle" className="lead-donut-lbl">
+              leads
+            </text>
+          </svg>
+          <ul className="lead-legend">
+            {rows.map((r) => (
+              <li key={r.label}>
+                <i style={{ background: cor(r.label) }} aria-hidden="true" />
+                <span>{r.label}</span>
+                <strong>
+                  {nf.format(r.n)} <small className="ads-small">{pct(r.n, total)}</small>
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Ranking de filiais: clicar no nome filtra a aba pela filial e leva aos leads dela. */
+function FilialRanking({
+  rows,
+  semFilial,
+  selecionada,
+  onSelect,
+}: {
+  rows: Barra[];
+  semFilial: number;
+  selecionada: string;
+  onSelect: (filial: string) => void;
+}) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  return (
+    <article className="card ads-block lead-chart">
+      <div className="card-head">
+        <div>
+          <div className="card-title ga4-th">
+            Filiais que mais converteram
+            <Info
+              label="Filiais que mais converteram"
+              text="Leads válidos por filial. A filial é registrada desde 15/12/2026 (GA4) e 17/12/2026 (site); envios mais antigos não dizem a filial. Clique numa filial para ver os leads dela."
+            />
+          </div>
+          <div className="card-sub">
+            Clique no nome da filial para ver os leads dela
+            {semFilial > 0 && ` · ${nf.format(semFilial)} leads antigos sem filial registrada`}
+          </div>
+        </div>
+        <span className="tag">{rows.length} FILIAIS</span>
+      </div>
+      <div className="ga4-hbars" role="list" aria-label="Filiais que mais converteram">
+        {rows.length === 0 && (
+          <p className="ads-small">Nenhum lead com filial registrada neste recorte.</p>
+        )}
+        {rows.map((r, i) => (
+          <button
+            type="button"
+            className={"ga4-hbar lead-hbar lead-filial" + (r.label === selecionada ? " ativa" : "")}
+            key={r.label}
+            onClick={() => onSelect(r.label === selecionada ? "" : r.label)}
+            title={r.label === selecionada ? "Ver todas as filiais" : `Ver os leads de ${r.label}`}
+          >
+            <span className="ga4-hbar-name">
+              <b>{i + 1}</b> {r.label}
+            </span>
+            <span className="ga4-hbar-track" aria-hidden="true">
+              <i style={{ width: `${(r.n / max) * 100}%` }} />
+            </span>
+            <strong>
+              {nf.format(r.n)} <small className="ads-small">{pct(r.n, total)}</small>
+            </strong>
+          </button>
+        ))}
+      </div>
+    </article>
+  );
+}
+
 function Secao({ titulo, sub, children }: { titulo: string; sub: string; children: ReactNode }) {
   return (
     <section className="lead-secao">
@@ -281,6 +439,14 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
   const ultimo = leads[0];
   const doForm = (id: number) => leads.filter((l) => l.form === id);
   const filiaisLeads = doForm(FILIAIS);
+  const assessores = doForm(ASSESSORES);
+  const porDiaAssessor = new Map<string, number>();
+  for (const l of assessores) porDiaAssessor.set(l.dia, (porDiaAssessor.get(l.dia) ?? 0) + 1);
+  const serieAssessores = serieTemporal(
+    [...porDiaAssessor].map(([dia, n]) => ({ dia, n })),
+    range.de || undefined,
+    range.ate || (range.de ? hoje : undefined),
+  );
   const expansao = doForm(EXPANSAO);
   const contato = doForm(CONTATO);
   const pm = patrimonioMedio(filiaisLeads);
@@ -490,56 +656,46 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
       {mostra(FILIAIS) && (
         <Secao
           titulo="Filiais · Fale com o escritório"
-          sub="Formulário das 90 LPs /escritorio/<cidade>: faixa de patrimônio, conta XP e de onde são."
+          sub="Formulário das 90 LPs /escritorio/<cidade>."
         >
-          <HBar
-            title="Faixa de patrimônio"
-            tip="Faixa escolhida no formulário, na ordem das opções."
-            rows={contar(filiaisLeads, (l) => l.faixa, FAIXA_ORDEM)}
-          />
-          <HBar
-            title="Conta na XP"
-            tip="Se a pessoa já tem conta na XP Investimentos."
+          <FilialRanking
             rows={contar(
-              filiaisLeads,
-              (l) =>
-                l.conta === "sim"
-                  ? "Já tem conta XP"
-                  : l.conta === "nao"
-                    ? "Ainda não tem conta"
-                    : null,
-              ["Já tem conta XP", "Ainda não tem conta"],
+              doForm(FILIAIS).filter((l) => filialDe(l)),
+              (l) => filialDe(l),
             )}
+            semFilial={doForm(FILIAIS).filter((l) => !filialDe(l)).length}
+            selecionada={filial}
+            onSelect={(f) => {
+              setFilial(f);
+              if (f)
+                requestAnimationFrame(() =>
+                  document.getElementById("dados-leads")?.scrollIntoView({ behavior: "smooth" }),
+                );
+            }}
           />
-          <HBar
-            title="Por filial"
-            tip="Filial da LP onde o formulário foi enviado. O site só passou a registrar a página em 17/12/2026 (antes, desde 15/12, ela vem do GA4); envios anteriores aparecem como 'Não registrada'."
-            rows={contar(filiaisLeads, (l) => filialDe(l), undefined, "Não registrada")}
-            limite={12}
-          />
-          <HBar
-            title="Estado (pelo DDD)"
-            tip="Estado do DDD do telefone informado."
-            rows={contar(filiaisLeads, (l) => (l.uf ? `${UF_NOMES[l.uf]} (${l.uf})` : null))}
-            limite={10}
+          <Donut
+            title="Faixa de patrimônio declarada"
+            tip="Faixa escolhida pelos leads no formulário das filiais. Do mais claro (até R$50 mil) ao mais escuro (acima de R$1 milhão); em cinza, quem não tem capital ou não informou."
+            rows={contar(filiaisLeads, (l) => l.faixa, FAIXA_ORDEM)}
+            escala={FAIXA_ORDEM.slice(0, 5)}
+            sub={
+              pm.valor != null ? `Patrimônio médio estimado: ${brl.format(pm.valor)}` : undefined
+            }
           />
         </Secao>
       )}
 
       {mostra(EXPANSAO) && (
         <Secao
-          titulo="Expansão · Abra um escritório"
-          sub="Quem quer abrir um escritório: carteira (PL), certificação ANCORD e local."
+          titulo="Abra um escritório · Expansão"
+          sub="Quem quer abrir um escritório InvestSmart e a carteira (PL) que declara."
         >
-          <HBar
-            title="PL (carteira sob gestão)"
-            tip="Faixa de PL informada no formulário, na ordem das opções."
+          <Donut
+            title="PL declarado"
+            tip="Faixa de PL (patrimônio sob gestão) informada no formulário Abra um escritório. Do mais claro (abaixo de 40MM) ao mais escuro (acima de 300MM); em cinza, quem não possui ou não informou."
             rows={contar(expansao, (l) => l.pl, PL_ORDEM)}
-          />
-          <HBar
-            title="Certificação ANCORD"
-            tip="Resposta do formulário sobre a certificação ANCORD."
-            rows={contar(expansao, (l) => l.ancord, ["Sim", "Não"])}
+            escala={PL_ORDEM.slice(1)}
+            sub={`${nf.format(expansao.filter((l) => l.ancord === "Sim").length)} com certificação ANCORD`}
           />
           <HBar
             title="Estado"
@@ -547,10 +703,25 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
             rows={contar(expansao, (l) => (l.uf ? `${UF_NOMES[l.uf]} (${l.uf})` : null))}
             limite={10}
           />
+        </Secao>
+      )}
+
+      {mostra(ASSESSORES) && (
+        <Secao
+          titulo="Quero ser assessor"
+          sub={`Candidatos a assessor pelo formulário do site${assessores[0] ? ` · último envio em ${br(assessores[0].dia)}` : ""}. Envios mais recentes podem estar no HubSpot.`}
+        >
+          <TimeChart
+            title="Candidatos ao longo do tempo"
+            tip="Envios válidos do formulário Quero ser assessor, por dia ou por mês."
+            pontos={serieAssessores.pontos}
+            granularidade={serieAssessores.granularidade}
+            compacto
+          />
           <HBar
-            title="Cidade"
-            tip="Cidade digitada no formulário; textos inválidos ficam como 'Não informado'."
-            rows={contar(expansao, (l) => l.cidade)}
+            title="Estado (pelo DDD)"
+            tip="Estado do DDD do telefone informado."
+            rows={contar(assessores, (l) => (l.uf ? `${UF_NOMES[l.uf]} (${l.uf})` : null))}
             limite={10}
           />
         </Secao>
@@ -558,6 +729,11 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
 
       {mostra(CONTATO) && (
         <Secao titulo="Contato" sub="Quem escreve pelo formulário de contato e por quê.">
+          <HBar
+            title="Assunto"
+            tip="Assunto escolhido no formulário."
+            rows={contar(contato, (l) => l.assunto, ASSUNTOS)}
+          />
           <HBar
             title="Já é cliente?"
             tip="Resposta do formulário de contato."
@@ -568,50 +744,8 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
               ["Já é cliente", "Não é cliente"],
             )}
           />
-          <HBar
-            title="Assunto"
-            tip="Assunto escolhido no formulário."
-            rows={contar(contato, (l) => l.assunto, ASSUNTOS)}
-          />
-          <HBar
-            title="Aceitou receber marketing"
-            tip="Caixa de consentimento de marketing do formulário de contato."
-            rows={contar(
-              contato,
-              (l) => (l.marketing == null ? null : l.marketing ? "Sim" : "Não"),
-              ["Sim", "Não"],
-            )}
-          />
-          <HBar
-            title="Estado (pelo DDD)"
-            tip="Estado do DDD do telefone informado."
-            rows={contar(contato, (l) => (l.uf ? `${UF_NOMES[l.uf]} (${l.uf})` : null))}
-            limite={10}
-          />
         </Secao>
       )}
-
-      <Secao
-        titulo="Quem são essas pessoas"
-        sub="Todos os formulários do recorte, sem dados de contato."
-      >
-        <HBar
-          title="Estado"
-          tip="UF do formulário ou, sem ela, do DDD do telefone."
-          rows={contar(leads, (l) => (l.uf ? `${UF_NOMES[l.uf]} (${l.uf})` : null))}
-          limite={12}
-        />
-        <HBar
-          title="E-mail pessoal ou corporativo"
-          tip="Pessoal = Gmail, Hotmail, Outlook, Yahoo, iCloud, UOL, BOL etc.; corporativo = domínio próprio (empresa)."
-          rows={contar(
-            leads,
-            (l) =>
-              l.email === "pessoal" ? "Pessoal" : l.email === "corporativo" ? "Corporativo" : null,
-            ["Pessoal", "Corporativo"],
-          )}
-        />
-      </Secao>
 
       <Secao
         titulo="Origem dos leads (GA4)"
@@ -633,8 +767,7 @@ function SiteLeadsContent({ data, ga4Leads }: { data: SiteData; ga4Leads: Ga4Lea
           )}
         />
       </Secao>
-
-      <article className="card ads-block">
+      <article className="card ads-block" id="dados-leads">
         <div className="card-head">
           <div>
             <div className="card-title">Dados de cada lead</div>
