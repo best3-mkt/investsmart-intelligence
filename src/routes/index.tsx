@@ -67,7 +67,7 @@ const MOBILE_NAV = [
   { value: "radar" as View, label: "Radar", Icon: Compass },
   { value: "ranking" as View, label: "Termos", Icon: ListFilter },
   { value: "compare" as View, label: "Estados", Icon: MapPinned },
-  { value: "ads" as View, label: "Concorrentes", Icon: Megaphone },
+  { value: "ads" as View, label: "Anúncios", Icon: Megaphone },
   { value: "ga4" as View, label: "GA4", Icon: BarChart3 },
   { value: "leads" as View, label: "Leads", Icon: Target },
 ];
@@ -386,6 +386,17 @@ function App() {
                   0{index + 1}
                 </span>
                 <span className="nav-label">{label}</span>
+                {(() => {
+                  const curto = MOBILE_NAV.find((m) => m.value === value);
+                  if (!curto) return null;
+                  const { Icon } = curto;
+                  return (
+                    <span className="nav-short" aria-hidden="true">
+                      <Icon size={18} />
+                      {curto.label}
+                    </span>
+                  );
+                })()}
               </Button>
             ))}
           </nav>

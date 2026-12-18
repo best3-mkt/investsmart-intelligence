@@ -2429,3 +2429,47 @@ header.top {
 .lead-filial .ga4-hbar-name b { display: inline-block; min-width: 18px; color: #a79bb3; font-size: 10px; }
 .lead-filial:hover .ga4-hbar-name { text-decoration: underline; }
 .lead-filial.ativa { background: #f0e8fa; }
+/* Navegação: tablet mostra os 7 módulos de uma vez; celular, barra inferior com 7 abas */
+.nav-short { display: none; }
+@media (min-width: 801px) and (max-width: 1050px) {
+  .sidebar { padding: 8px 12px; }
+  .side-nav {
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+    overflow: visible !important;
+  }
+  .nav-btn {
+    width: 100% !important;
+    min-width: 0;
+    min-height: 56px !important;
+    padding: 6px 4px !important;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    white-space: normal !important;
+  }
+  .nav-btn .nav-icon, .nav-btn .nav-label { display: none !important; }
+  .nav-short {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.15;
+    text-align: center;
+  }
+}
+@media (max-width: 800px) {
+  .mobile-tabbar {
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: 2px;
+    padding-inline: 4px !important;
+  }
+  .mobile-tab { padding-inline: 0 !important; font-size: 9.5px; letter-spacing: -.1px; }
+}
+@media (max-width: 360px) {
+  .mobile-tab { font-size: 8.5px; }
+  .mobile-tab svg { width: 18px; height: 18px; }
+}
