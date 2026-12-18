@@ -2400,4 +2400,10 @@ header.top {
 .lead-day-chart { height: 160px; }
 .lead-hbar { border-radius: 6px; }
 .lead-hbar:hover, .lead-hbar:focus-visible { background: #fbf8ff; outline: none; }
-.lead-hbar strong small { font-weight: 600; margin-left: 4px; }
+.lead-hbar strong small { font-weight: 600; margin-left: 4px; }/* Leads & conversões (formulários do site) */
+.lead-secao { margin: 18px 0 6px; }
+.lead-secao-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 2px solid #ede8f2; }
+.lead-secao-head h2 { margin: 0; font-size: 15px; font-weight: 800; color: #2b1a3d; }
+.lead-secao-head p { margin: 0; font-size: 11px; color: #847a8c; }
+.lead-filter-acao { justify-content: flex-end; flex: 0 0 auto; min-width: 0; }
+.lead-mini-chart { height: 110px; }

@@ -11,7 +11,9 @@ import {
   Target,
 } from "lucide-react";
 import { Ga4Page, type Ga4State } from "@/components/Ga4Page";
-import { LeadsPage } from "@/components/LeadsPage";
+import { SiteLeadsPage, type SiteState } from "@/components/SiteLeadsPage";
+import { getSiteLeads } from "@/lib/site-leads.functions";
+import { SITE_SCHEMA_VERSION } from "@/lib/site-leads";
 import { getGa4Overview } from "@/lib/ga4.functions";
 import { GA4_SCHEMA_VERSION } from "@/lib/ga4";
 import { CompetitorAdsPage, type AdsFeedState } from "@/components/CompetitorAdsPage";
@@ -174,6 +176,43 @@ function App() {
     ga4Requested.current = true;
     void loadGa4();
   }, [view, loadGa4]);
+  const [siteSt, setSiteSt] = useState<SiteState>({ result: null, error: null, loading: false });
+  const siteInFlight = useRef(false);
+  const siteRequested = useRef(false);
+  const fetchSite = useServerFn(getSiteLeads);
+  const loadSite = useCallback(
+    async (manual = false) => {
+      if (siteInFlight.current) return;
+      siteInFlight.current = true;
+      setSiteSt((p) => ({ ...p, loading: true }));
+      try {
+        const result = await fetchSite({ data: { v: SITE_SCHEMA_VERSION } });
+        setSiteSt((p) =>
+          result.status === "error" && p.result?.status === "ok"
+            ? { ...p, error: result.message, loading: false }
+            : { result, error: null, loading: false },
+        );
+        if (manual)
+          showToast(
+            result.status === "ok"
+              ? "Formulários do site relidos. O servidor reaproveita a leitura por até 15 minutos."
+              : "Leitura dos formulários conferida: ainda sem números para exibir.",
+          );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setSiteSt((p) => ({ ...p, error: message, loading: false }));
+        if (manual) showToast("Falha ao ler os formulários do site.");
+      } finally {
+        siteInFlight.current = false;
+      }
+    },
+    [fetchSite, showToast],
+  );
+  useEffect(() => {
+    if (view !== "leads" || siteRequested.current) return;
+    siteRequested.current = true;
+    void loadSite();
+  }, [view, loadSite]);
   useEffect(() => {
     void loadAds();
     const interval = setInterval(() => void loadAds(), POLL_MS);
@@ -236,7 +275,7 @@ function App() {
       "Google Analytics 4 · BigQuery",
       "LEADS &",
       "CONVERSÕES",
-      "Formulários e landing pages que mais converteram, com a origem, a campanha (UTM) e o caminho de cada lead pelo site.",
+      "Todos os envios de formulário do site desde o primeiro: volume, qualidade, filiais, expansão, contato, perfil e origem de cada lead.",
     ],
   };
   const title = titles[view];
@@ -268,6 +307,19 @@ function App() {
       : ga4St.result.status === "no_tables"
         ? "stale"
         : "error";
+  const siteHealth = !siteSt.result
+    ? siteSt.error
+      ? "error"
+      : "loading"
+    : siteSt.result.status === "ok"
+      ? "ok"
+      : "error";
+  const siteLabel =
+    siteHealth === "ok"
+      ? "FORMULÁRIOS DO SITE · LIDO"
+      : siteHealth === "loading"
+        ? "FORMULÁRIOS DO SITE · VERIFICANDO"
+        : "FORMULÁRIOS DO SITE · INDISPONÍVEL";
   const ga4Label =
     ga4Health === "ok"
       ? "GA4 · BIGQUERY · LIDO"
@@ -293,15 +345,23 @@ function App() {
           <span
             className={
               "env " +
-              (view === "ga4" || view === "leads" ? ga4Health : view === "ads" ? adsHealth : health)
+              (view === "leads"
+                ? siteHealth
+                : view === "ga4"
+                  ? ga4Health
+                  : view === "ads"
+                    ? adsHealth
+                    : health)
             }
           >
             <i className="dot" aria-hidden="true" />
-            {view === "ga4" || view === "leads"
-              ? ga4Label
-              : view === "ads"
-                ? adsLabel
-                : "GOOGLE TRENDS · CONSULTA POR UF"}
+            {view === "leads"
+              ? siteLabel
+              : view === "ga4"
+                ? ga4Label
+                : view === "ads"
+                  ? adsLabel
+                  : "GOOGLE TRENDS · CONSULTA POR UF"}
           </span>
           <div className="user-badge" aria-hidden="true">
             IS
@@ -347,8 +407,15 @@ function App() {
               </div>
               <div className="head-tools">
                 {view === "ads" && <VerifyBtn st={adsSt} onClick={() => void loadAds(true)} />}
-                {(view === "ga4" || view === "leads") && (
-                  <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />
+                {view === "ga4" && <VerifyBtn st={ga4St} onClick={() => void loadGa4(true)} />}
+                {view === "leads" && (
+                  <VerifyBtn
+                    st={siteSt}
+                    onClick={() => {
+                      void loadSite(true);
+                      void loadGa4();
+                    }}
+                  />
                 )}
                 {(view === "explore" || view === "radar") && (
                   <VerifyBtn
@@ -390,7 +457,13 @@ function App() {
             )}
             {view === "ads" && <CompetitorAdsPage st={adsSt} onRetry={() => void loadAds(true)} />}
             {view === "ga4" && <Ga4Page st={ga4St} onRetry={() => void loadGa4(true)} />}
-            {view === "leads" && <LeadsPage st={ga4St} onRetry={() => void loadGa4(true)} />}
+            {view === "leads" && (
+              <SiteLeadsPage
+                st={siteSt}
+                ga4Leads={ga4St.result?.status === "ok" ? (ga4St.result.data.leads ?? []) : []}
+                onRetry={() => void loadSite(true)}
+              />
+            )}
           </section>
           <footer className="footer">
             <span>INVESTSMART · INTELIGÊNCIA DE BUSCAS</span>

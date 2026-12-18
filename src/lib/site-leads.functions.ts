@@ -1,0 +1,19 @@
+import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
+import type { SiteResult } from "./site-leads";
+import { readSiteLeads } from "./site-leads.server";
+
+/**
+ * Envios de formulário do site (WordPress) para a aba Leads & conversões.
+ * A chave WP_LEADS_TOKEN fica só no servidor; a resposta não tem nome, e-mail nem telefone.
+ * A versão do formato vai na URL para que nenhum cache entregue um formato antigo.
+ */
+export const getSiteLeads = createServerFn({ method: "GET" })
+  .inputValidator((data: unknown) => ({
+    v: Number((data as { v?: unknown } | null | undefined)?.v) || 0,
+  }))
+  .handler(async (): Promise<SiteResult> => {
+    const result = await readSiteLeads(process.env["WP_LEADS_TOKEN"]);
+    setResponseHeader("Cache-Control", result.status === "ok" ? "public, max-age=600" : "no-store");
+    return result;
+  });
