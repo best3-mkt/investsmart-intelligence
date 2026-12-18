@@ -2473,3 +2473,6 @@ header.top {
   .mobile-tab { font-size: 8.5px; }
   .mobile-tab svg { width: 18px; height: 18px; }
 }
+/* Listas de termos cabem na largura do celular */
+.explore-list { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.explore-list > * { min-width: 0; max-width: 100%; }
